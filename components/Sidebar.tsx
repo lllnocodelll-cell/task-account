@@ -15,7 +15,8 @@ import {
   Sun,
   Moon,
   Smartphone,
-  Palette
+  Palette,
+  Receipt
 } from 'lucide-react';
 import { BrandLogo } from './ui/BrandLogo';
 import { Tooltip } from './ui/Tooltip';
@@ -322,6 +323,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={20} /> },
       { id: 'tasks', label: 'Tarefas', icon: <ListTodo size={20} /> },
       { id: 'clients', label: 'Cadastros', icon: <Users size={20} /> },
+      { id: 'nfse', label: 'NFS-e', icon: <Receipt size={20} /> },
       {
         id: 'chat',
         label: 'Chat',

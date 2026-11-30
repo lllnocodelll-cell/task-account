@@ -10,6 +10,8 @@ interface ModalProps {
   footer?: React.ReactNode;
   size?: 'md' | 'lg' | 'xl' | '2xl' | '3xl' | '4xl' | '5xl' | '6xl' | '7xl' | 'full';
   className?: string;
+  backdropClassName?: string;
+  footerClassName?: string;
 }
 
 export const Modal: React.FC<ModalProps> = ({
@@ -19,7 +21,9 @@ export const Modal: React.FC<ModalProps> = ({
   children,
   footer,
   size = 'md',
-  className = ''
+  className = '',
+  backdropClassName = '',
+  footerClassName = ''
 }) => {
   useEffect(() => {
     if (isOpen) {
@@ -48,7 +52,7 @@ export const Modal: React.FC<ModalProps> = ({
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-[10000] flex items-center justify-center p-4 bg-slate-950/40 dark:bg-slate-950/80 backdrop-blur-sm">
+    <div className={`fixed inset-0 z-[10000] flex items-center justify-center p-4 ${backdropClassName || 'bg-slate-950/40 dark:bg-slate-950/80 backdrop-blur-sm'}`}>
       <div className={`bg-white dark:bg-slate-900 glass-surface border border-slate-200 dark:border-slate-800 rounded-xl w-full flex flex-col max-h-[90vh] shadow-2xl ${sizeClasses[size]} ${className} transition-colors duration-300`}>
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 glass-card-inset shrink-0">
           <div className="text-lg font-semibold text-slate-900 dark:text-white">{title}</div>
@@ -60,7 +64,7 @@ export const Modal: React.FC<ModalProps> = ({
           {children}
         </div>
         {footer && (
-          <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 rounded-b-xl flex justify-end gap-3 shrink-0">
+          <div className={`px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 rounded-b-xl flex justify-end gap-3 shrink-0 ${footerClassName}`}>
             {footer}
           </div>
         )}

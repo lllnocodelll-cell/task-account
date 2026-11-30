@@ -83,3 +83,25 @@ Toda nova funcionalidade, tela ou ajuste visual **deve** respeitar rigorosamente
    - Sempre revisar o código gerado/modificado em busca de possíveis bugs de estado, problemas de contraste no Dark Mode, falta de tratamento de erro (`try/catch` com feedback via `toast.error`) ou quebras de layout responsivo.
    - Preservar comentários relevantes e funcionalidades existentes ao editar arquivos compartilhados.
 
+---
+
+## 5. Blindagem Modular e Prevenção de Regressões (Novos Módulos)
+
+Como a aplicação não possui suíte de testes automatizados (E2E/unitários) cobrindo todos os fluxos, a criação de qualquer novo módulo **deve** respeitar as diretrizes abaixo para proteger os módulos existentes contra quebras silenciosas:
+
+1. **Isolamento de Pasta e Escopo (Zero Efeito Colateral)**:
+   - Construir todo novo módulo de forma isolada em sua própria página (`pages/<NovoModulo>.tsx`) e subpasta de domínio (`components/<novo-modulo>/`).
+   - **Proibido** alterar lógica interna, estados ou fluxos de outros módulos existentes (`Tasks.tsx`, `Clients.tsx`, `Chat.tsx`, `Dashboard.tsx`, `Settings.tsx`, `ClientPortal.tsx`, `Reports.tsx`, `Agenda.tsx`) durante a criação de um módulo novo, salvo quando expressamente solicitado pelo usuário.
+2. **Integração Estritamente Aditiva em Arquivos Compartilhados**:
+   - Nos pontos mínimos de registro global (`App.tsx`, `components/Sidebar.tsx`, `components/Header.tsx`, `types.ts`, `types/database.ts`), realizar apenas inserções aditivas e pontuais (ex.: nova rota/aba, novo item de menu, novas interfaces), preservando intacta toda lógica e assinatura pré-existente ao redor.
+3. **Integridade do Design System (`components/ui/`) e Utilitários (`hooks/`, `utils/`)**:
+   - **Nunca** modificar props obrigatórias, comportamento padrão, layout ou estilos base de componentes em `components/ui/` ou funções de `hooks/` e `utils/` para atender exclusivamente a um novo módulo.
+   - Caso o novo módulo precise de comportamento ou variação específica, estender apenas por meio de **props opcionais** com fallback 100% compatível com o padrão atual, ou criar um componente específico dentro de `components/<novo-modulo>/`.
+4. **Migrations e Banco de Dados Aditivos (Supabase)**:
+   - Criar tabelas, views, buckets e RPCs próprias do módulo novo, mantendo RLS estrito por `organization_id` / `org_id`.
+   - **Nunca** alterar colunas existentes, constraints, triggers ou políticas RLS de tabelas centrais (`tasks`, `clients`, `profiles`, `chat_*`, `notifications`) sem análise prévia de impacto nos módulos que dependem delas.
+5. **Gate Obrigatório de Validação e Revisão de Escopo**:
+   - Ao concluir qualquer implementação ou alteração, validar obrigatoriamente a tipagem e o build (`npx tsc --noEmit` e `vite build`).
+   - Conferir a lista de arquivos alterados antes de finalizar para assegurar que nenhum arquivo fora do escopo planejado sofreu modificação indevida.
+
+

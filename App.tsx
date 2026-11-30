@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, Suspense } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
 import { Dashboard } from './pages/Dashboard';
@@ -13,6 +13,7 @@ import { Chat } from './pages/Chat';
 import { LandingPage } from './pages/LandingPage';
 import { LandingPagePro } from './pages/LandingPagePro';
 import { InviteActivation } from './pages/InviteActivation';
+const Nfse = React.lazy(() => import('./pages/Nfse'));
 import { UserRole, Client } from './types';
 import { supabase } from './utils/supabaseClient';
 import { Loader2, ShieldAlert, UserX, KeyRound, MailCheck, ArrowRight } from 'lucide-react';
@@ -921,6 +922,18 @@ function App() {
             initialClientId={initialClientsTabClientId}
             onClearInitialClientId={() => setInitialClientsTabClientId(null)}
           />
+        );
+      case 'nfse':
+        return (
+          <Suspense
+            fallback={
+              <div className="min-h-[50vh] flex items-center justify-center">
+                <Loader2 className="w-8 h-8 text-indigo-600 animate-spin" />
+              </div>
+            }
+          >
+            <Nfse userProfile={userProfile} />
+          </Suspense>
         );
       case 'chat':
         return <Chat />;

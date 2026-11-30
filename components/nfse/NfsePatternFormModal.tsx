@@ -1,0 +1,2321 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Building2,
+  Briefcase,
+  Calculator,
+  Landmark,
+  Users,
+  ShieldCheck,
+  Plus,
+  Trash2,
+  Search,
+  CheckCircle2,
+  AlertTriangle,
+  KeyRound,
+  FileKey2,
+  Lock,
+  Tag,
+  CopyCheck,
+  FileText,
+  Globe,
+  ExternalLink,
+} from 'lucide-react';
+import { Modal } from '../ui/Modal';
+import { Button } from '../ui/Button';
+import { Input, SearchableSelect, Select } from '../ui/Input';
+import { Toggle } from '../ui/Toggle';
+import { Tooltip } from '../ui/Tooltip';
+import { TAX_REGIME_LABELS } from '../../types';
+import { supabase } from '../../utils/supabaseClient';
+import { readA1Certificate } from '../../utils/certificateUtils';
+import { useToast } from '../../contexts/ToastContext';
+import { NfseNumericInput } from './NfseNumericInput';
+import { NfseDescriptionTagEditor, NfseTagValues } from './NfseDescriptionTagEditor';
+import {
+  EXPORT_MEC_COMEX_EMITTER_OPTIONS,
+  EXPORT_MEC_COMEX_RECIPIENT_OPTIONS,
+  EXPORT_MODE_OPTIONS,
+  EXPORT_PARTY_LINK_OPTIONS,
+  EXPORT_TEMP_GOODS_LINK_OPTIONS,
+  ISSQN_NATURE_OPTIONS,
+  NfseClientOption,
+  NfsePattern,
+  NfseRecipient,
+  NfseServiceItem,
+  PIS_COFINS_CSLL_OPTIONS,
+  PisCofinsCsllRetentionType,
+  SIMPLES_OPTANT_OPTIONS,
+  SPECIAL_TAX_REGIME_OPTIONS,
+  SUPPLY_TYPE_OPTIONS,
+} from './nfseTypes';
+import {
+  calculateNfseTaxes,
+  formatCepDisplay,
+  formatCpfCnpjDisplay,
+  formatCurrencyBRL,
+  normalizeDocumentDigits,
+} from './nfseCalculations';
+import { generateUuid, saveNfsePattern } from './nfseService';
+
+type PatternFormTab = 'prestador' | 'servico' | 'tomador' | 'credenciais';
+type ServiceDetailSubTab = 'geral' | 'issqn' | 'retencao' | 'ibs_cbs' | 'exportacao';
+
+interface NfsePatternFormModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  orgId: string;
+  userId: string;
+  clients: NfseClientOption[];
+  existingPatternIdsByClient: Set<string>;
+  editingPattern: NfsePattern | null;
+  onSaved: (saved: NfsePattern) => void;
+}
+
+const createEmptyService = (
+  index: number,
+  emitterLocation?: { city?: string; state?: string; ibge?: string }
+): NfseServiceItem => ({
+  id: generateUuid(),
+  service_title: index === 0 ? 'Serviço Principal' : `Serviço ${index + 1}`,
+  national_code: '',
+  municipal_code: '',
+  nbs_code: '',
+  default_amount: null,
+  description_template: 'Prestação de serviços referente à competência {competencia}.',
+  ibs_cbs_cst: '',
+  ibs_cbs_cclasstrib: '',
+  ibs_cbs_indop: '',
+  ibs_rate: 0,
+  cbs_rate: 0,
+  iss_supply_city: emitterLocation?.city || '',
+  iss_supply_state: emitterLocation?.state || '',
+  iss_supply_ibge: emitterLocation?.ibge || '',
+  iss_incidence_city: emitterLocation?.city || '',
+  iss_incidence_state: emitterLocation?.state || '',
+  iss_incidence_ibge: emitterLocation?.ibge || '',
+  iss_operation_nature: 'tributavel',
+  iss_retained: false,
+  iss_base_percent: 100,
+  iss_deduction_mode: 'valor',
+  iss_deduction_value: 0,
+  iss_rate: 2,
+  approx_tax_rate: 0,
+  iss_exigibility_note: '',
+  irrf_base_percent: 100,
+  irrf_rate: 0,
+  inss_base_percent: 100,
+  inss_deduction_mode: 'valor',
+  inss_deduction_value: 0,
+  inss_rate: 0,
+  csrf_base_percent: 100,
+  csrf_rate: 0,
+  pis_cofins_csll_type: '0',
+  deduct_federal_from_net: true,
+  export_mode: '',
+  export_party_link: '',
+  export_currency_code: '',
+  export_foreign_amount: null,
+  export_mec_comex_emitter: '00',
+  export_mec_comex_recipient: '00',
+  export_temp_goods_link: '0',
+  export_mdic_share: false,
+  is_default: index === 0,
+  sort_order: index,
+});
+
+const createEmptyRecipient = (defaultServiceId: string | null): NfseRecipient => ({
+  id: generateUuid(),
+  linked_service_id: defaultServiceId,
+  document_type: 'CNPJ',
+  document_number: '',
+  legal_name: '',
+  email: '',
+  phone: '',
+  zip_code: '',
+  street: '',
+  street_number: '',
+  complement: '',
+  neighborhood: '',
+  city: '',
+  state: '',
+  ibge_code: '',
+  foreign_postal_code: '',
+  foreign_state_province: '',
+  foreign_country: '',
+  municipal_registration: '',
+  is_service_export: false,
+  is_governmental: false,
+  is_use_consumption: false,
+  supply_type: 'prestacao_servico',
+  default_amount: null,
+  default_due_day: null,
+  auto_send_email: false,
+});
+
+const createInitialPattern = (orgId: string): NfsePattern => {
+  const initialService = createEmptyService(0);
+  return {
+    id: generateUuid(),
+    org_id: orgId,
+    client_id: '',
+    pattern_name: '',
+    is_active: true,
+    emitter_company_name: '',
+    emitter_cnpj: '',
+    emitter_city: '',
+    emitter_state: '',
+    emitter_ibge_code: '',
+    emitter_municipal_registration: '',
+    emitter_tax_regime: '',
+    simples_optant: 'nao_optante',
+    simples_apuration_regime: 'sn',
+    special_tax_regime: '0',
+    dps_series: '1',
+    dps_next_number: 1,
+    environment: 'homologacao',
+    credential_mode: 'contador_procuracao',
+    cert_subject: '',
+    cert_cnpj: '',
+    cert_valid_until: '',
+    procuracao_valid_until: '',
+    portal_username: '',
+    has_secret_configured: false,
+    credential_verified: false,
+    services: [initialService],
+    recipients: [],
+  };
+};
+
+const inferSimplesOptant = (taxRegime?: string): NfsePattern['simples_optant'] => {
+  if (!taxRegime) return 'nao_optante';
+  if (taxRegime === 'mei') return 'mei';
+  if (taxRegime.startsWith('simples')) return 'me_epp';
+  return 'nao_optante';
+};
+
+export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
+  isOpen,
+  onClose,
+  orgId,
+  userId,
+  clients,
+  existingPatternIdsByClient,
+  editingPattern,
+  onSaved,
+}) => {
+  const { addToast } = useToast();
+  const [activeTab, setActiveTab] = useState<PatternFormTab>('prestador');
+  const [activeServiceSubTab, setActiveServiceSubTab] = useState<ServiceDetailSubTab>('geral');
+  const [form, setForm] = useState<NfsePattern>(() => createInitialPattern(orgId));
+  const [selectedServiceIndex, setSelectedServiceIndex] = useState(0);
+  const [selectedRecipientIndex, setSelectedRecipientIndex] = useState(0);
+  const [issSimBaseValue, setIssSimBaseValue] = useState(1000);
+  const [fedSimBaseValue, setFedSimBaseValue] = useState(1000);
+  const [isSearchingRecipientCnpj, setIsSearchingRecipientCnpj] = useState(false);
+  const [certFile, setCertFile] = useState<File | null>(null);
+  const [certPassword, setCertPassword] = useState('');
+  const [portalPassword, setPortalPassword] = useState('');
+  const [isValidatingCert, setIsValidatingCert] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const certInputRef = useRef<HTMLInputElement>(null);
+  const [previewTagValues, setPreviewTagValues] = useState<NfseTagValues>(() => {
+    const now = new Date();
+    const monthStr = String(now.getMonth() + 1).padStart(2, '0');
+    const yearStr = String(now.getFullYear());
+    const nextMonthDate = new Date(now.getFullYear(), now.getMonth() + 1, 10);
+    const dueStr = `10/${String(nextMonthDate.getMonth() + 1).padStart(2, '0')}/${nextMonthDate.getFullYear()}`;
+    return {
+      competencia: `${monthStr}/${yearStr}`,
+      periodo: `${monthStr}/${yearStr}`,
+      vencimento: dueStr,
+      razao_prestador: 'Prestador Ltda',
+    };
+  });
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setActiveTab('prestador');
+    setActiveServiceSubTab('geral');
+    setSelectedServiceIndex(0);
+    setSelectedRecipientIndex(0);
+    setCertFile(null);
+    setCertPassword('');
+    setPortalPassword('');
+
+    if (editingPattern) {
+      setForm({
+        ...editingPattern,
+        services:
+          editingPattern.services.length > 0
+            ? editingPattern.services
+            : [
+                createEmptyService(0, {
+                  city: editingPattern.emitter_city,
+                  state: editingPattern.emitter_state,
+                  ibge: editingPattern.emitter_ibge_code,
+                }),
+              ],
+        recipients: editingPattern.recipients || [],
+      });
+    } else {
+      setForm(createInitialPattern(orgId));
+    }
+  }, [isOpen, editingPattern, orgId]);
+
+  const availableClients = useMemo(() => {
+    return clients.filter((c) => {
+      if (editingPattern && c.id === editingPattern.client_id) return true;
+      return !existingPatternIdsByClient.has(c.id);
+    });
+  }, [clients, existingPatternIdsByClient, editingPattern]);
+
+  const selectedClient = useMemo(
+    () => clients.find((c) => c.id === form.client_id) || null,
+    [clients, form.client_id]
+  );
+
+  useEffect(() => {
+    const emitterName = selectedClient?.companyName || form.emitter_company_name;
+    if (emitterName) {
+      setPreviewTagValues((prev) => ({ ...prev, razao_prestador: emitterName }));
+    }
+  }, [selectedClient, form.emitter_company_name]);
+
+  const handleSelectEmitterClient = async (clientId: string) => {
+    const client = clients.find((c) => c.id === clientId);
+    if (!client) return;
+
+    const cleanCnpj = normalizeDocumentDigits(client.document);
+    const regimeCode = client.tax_regime || '';
+    const city = client.city || '';
+    const state = client.state || '';
+
+    setForm((prev) => ({
+      ...prev,
+      client_id: client.id,
+      pattern_name: `Padrão ${client.tradeName || client.companyName}`,
+      emitter_company_name: client.companyName,
+      emitter_cnpj: cleanCnpj,
+      emitter_city: city,
+      emitter_state: state,
+      emitter_municipal_registration: client.municipal_registration || '',
+      emitter_tax_regime: regimeCode,
+      simples_optant: inferSimplesOptant(regimeCode),
+      dps_series: client.nfse_series || prev.dps_series || '1',
+      services: prev.services.map((svc) => ({
+        ...svc,
+        iss_supply_city: svc.iss_supply_city || city,
+        iss_supply_state: svc.iss_supply_state || state,
+        iss_incidence_city: svc.iss_incidence_city || city,
+        iss_incidence_state: svc.iss_incidence_state || state,
+      })),
+      credential_verified: prev.client_id === client.id ? prev.credential_verified : false,
+      cert_cnpj: prev.client_id === client.id ? prev.cert_cnpj : '',
+    }));
+
+    // Preenche código IBGE automaticamente caso o prestador possua CEP cadastrado
+    const cepDigits = normalizeDocumentDigits(client.zip_code);
+    if (cepDigits.length === 8) {
+      try {
+        const res = await fetch(`https://viacep.com.br/ws/${cepDigits}/json/`);
+        if (res.ok) {
+          const viaCep = await res.json();
+          if (viaCep?.ibge) {
+            const ibge = String(viaCep.ibge);
+            setForm((prev) =>
+              prev.client_id === client.id
+                ? {
+                    ...prev,
+                    emitter_ibge_code: prev.emitter_ibge_code || ibge,
+                    services: prev.services.map((svc) => ({
+                      ...svc,
+                      iss_supply_ibge: svc.iss_supply_ibge || ibge,
+                      iss_incidence_ibge: svc.iss_incidence_ibge || ibge,
+                    })),
+                  }
+                : prev
+            );
+          }
+        }
+      } catch {
+        // Preenchimento opcional silencioso
+      }
+    }
+  };
+
+  const currentService = form.services[selectedServiceIndex] || form.services[0];
+  const currentRecipient = form.recipients[selectedRecipientIndex] || null;
+
+  const updateCurrentService = (patch: Partial<NfseServiceItem>) => {
+    setForm((prev) => {
+      const next = [...prev.services];
+      const currentSvc = next[selectedServiceIndex];
+      if (!currentSvc) return prev;
+      next[selectedServiceIndex] = { ...currentSvc, ...patch };
+
+      const switchedToExport =
+        patch.iss_operation_nature === 'exportacao' && currentSvc.iss_operation_nature !== 'exportacao';
+      const nextRecipients = switchedToExport
+        ? prev.recipients.map((r) =>
+            r.linked_service_id === currentSvc.id
+              ? {
+                  ...r,
+                  is_service_export: true,
+                  supply_type: 'exportacao_servico',
+                  document_type: 'NIF' as const,
+                }
+              : r
+          )
+        : prev.recipients;
+
+      return { ...prev, services: next, recipients: nextRecipients };
+    });
+  };
+
+  const handleAddService = () => {
+    setForm((prev) => {
+      const nextIndex = prev.services.length;
+      const newSvc = createEmptyService(nextIndex, {
+        city: prev.emitter_city,
+        state: prev.emitter_state,
+        ibge: prev.emitter_ibge_code,
+      });
+      setSelectedServiceIndex(nextIndex);
+      setActiveServiceSubTab('geral');
+      return { ...prev, services: [...prev.services, newSvc] };
+    });
+  };
+
+  const handleRemoveService = (idx: number) => {
+    if (form.services.length <= 1) {
+      addToast('warning', 'Atenção', 'O padrão precisa ter ao menos 1 serviço cadastrado.');
+      return;
+    }
+    const removedId = form.services[idx]?.id;
+    setForm((prev) => {
+      const nextServices = prev.services.filter((_, i) => i !== idx);
+      const nextRecipients = prev.recipients.map((r) =>
+        r.linked_service_id === removedId ? { ...r, linked_service_id: nextServices[0]?.id || null } : r
+      );
+      return { ...prev, services: nextServices, recipients: nextRecipients };
+    });
+    setSelectedServiceIndex((prevIdx) => Math.max(0, Math.min(prevIdx, form.services.length - 2)));
+  };
+
+  const updateCurrentRecipient = (patch: Partial<NfseRecipient>) => {
+    setForm((prev) => {
+      const next = [...prev.recipients];
+      if (!next[selectedRecipientIndex]) return prev;
+      next[selectedRecipientIndex] = { ...next[selectedRecipientIndex], ...patch };
+      return { ...prev, recipients: next };
+    });
+  };
+
+  const handleAddRecipient = () => {
+    const defaultService = form.services[0] || null;
+    const baseRecipient = createEmptyRecipient(defaultService?.id || null);
+    const newRecipient: NfseRecipient =
+      defaultService?.iss_operation_nature === 'exportacao'
+        ? {
+            ...baseRecipient,
+            is_service_export: true,
+            supply_type: 'exportacao_servico',
+            document_type: 'NIF',
+          }
+        : baseRecipient;
+
+    setForm((prev) => {
+      const nextIndex = prev.recipients.length;
+      setSelectedRecipientIndex(nextIndex);
+      return { ...prev, recipients: [...prev.recipients, newRecipient] };
+    });
+  };
+
+  const handleSelectRecipientService = (serviceId: string) => {
+    const nextServiceId = serviceId || null;
+    const linkedSvc = nextServiceId ? form.services.find((s) => s.id === nextServiceId) : null;
+    if (linkedSvc?.iss_operation_nature === 'exportacao') {
+      updateCurrentRecipient({
+        linked_service_id: nextServiceId,
+        is_service_export: true,
+        supply_type: 'exportacao_servico',
+        document_type: 'NIF',
+      });
+      return;
+    }
+    updateCurrentRecipient({ linked_service_id: nextServiceId });
+  };
+
+  const handleRemoveRecipient = (idx: number) => {
+    setForm((prev) => ({
+      ...prev,
+      recipients: prev.recipients.filter((_, i) => i !== idx),
+    }));
+    setSelectedRecipientIndex((prevIdx) => Math.max(0, Math.min(prevIdx, form.recipients.length - 2)));
+  };
+
+  const handleSearchRecipientCnpj = async () => {
+    if (!currentRecipient) return;
+    const cnpj = normalizeDocumentDigits(currentRecipient.document_number);
+    if (cnpj.length !== 14) {
+      addToast('warning', 'CNPJ inválido', 'Informe um CNPJ válido com 14 dígitos para buscar.');
+      return;
+    }
+
+    try {
+      setIsSearchingRecipientCnpj(true);
+      const { data, error } = await supabase.functions.invoke('fetch-cnpj', { body: { cnpj } });
+      if (error || !data || data.error) {
+        throw new Error(error?.message || data?.error || 'Não foi possível consultar este CNPJ.');
+      }
+
+      updateCurrentRecipient({
+        document_type: 'CNPJ',
+        document_number: cnpj,
+        legal_name: data.razao_social || currentRecipient.legal_name,
+        email: data.email || currentRecipient.email,
+        phone: data.ddd_telefone_1 || currentRecipient.phone,
+        zip_code: data.cep ? String(data.cep).replace(/\D/g, '') : currentRecipient.zip_code,
+        street: data.logradouro || currentRecipient.street,
+        street_number: data.numero || currentRecipient.street_number,
+        complement: data.complemento || currentRecipient.complement,
+        neighborhood: data.bairro || currentRecipient.neighborhood,
+        city: data.municipio || currentRecipient.city,
+        state: data.uf || currentRecipient.state,
+        ibge_code: data.codigo_municipio_ibge ? String(data.codigo_municipio_ibge) : currentRecipient.ibge_code,
+      });
+      addToast('success', 'CNPJ localizado', 'Dados cadastrais do tomador preenchidos automaticamente.');
+    } catch (err: any) {
+      addToast('error', 'Consulta CNPJ', err?.message || 'Falha ao consultar CNPJ.');
+    } finally {
+      setIsSearchingRecipientCnpj(false);
+    }
+  };
+
+  const handleValidateClientCertificate = async () => {
+    if (!certFile || !certPassword) {
+      addToast('warning', 'Dados incompletos', 'Selecione o arquivo .pfx/.p12 e informe a senha do certificado.');
+      return;
+    }
+    if (!selectedClient) {
+      addToast('warning', 'Prestador obrigatório', 'Selecione o Prestador na aba #1 antes de validar o certificado.');
+      return;
+    }
+
+    try {
+      setIsValidatingCert(true);
+      const certData = await readA1Certificate(certFile, certPassword);
+      const clientDigits = normalizeDocumentDigits(selectedClient.document);
+      const certDigits = normalizeDocumentDigits(certData.document);
+
+      if (certDigits && clientDigits && certDigits !== clientDigits) {
+        setForm((prev) => ({
+          ...prev,
+          credential_verified: false,
+          cert_subject: certData.companyName,
+          cert_cnpj: certDigits,
+          cert_valid_until: certData.validTo,
+        }));
+        addToast(
+          'error',
+          'CNPJ incompatível (Trava de Segurança)',
+          `Este certificado pertence ao documento ${formatCpfCnpjDisplay(certDigits)}, diferente do prestador ${formatCpfCnpjDisplay(clientDigits)}.`
+        );
+        return;
+      }
+
+      setForm((prev) => ({
+        ...prev,
+        cert_subject: certData.companyName,
+        cert_cnpj: certDigits || clientDigits,
+        cert_valid_until: certData.validTo,
+        has_secret_configured: true,
+        credential_verified: true,
+      }));
+      addToast('success', 'Certificado validado', 'CNPJ do certificado A1 confere com o Prestador selecionado.');
+    } catch (err: any) {
+      addToast('error', 'Certificado inválido', err?.message || 'Não foi possível ler o certificado A1.');
+    } finally {
+      setIsValidatingCert(false);
+    }
+  };
+
+  const issPreview = useMemo(() => {
+    if (!currentService) {
+      return calculateNfseTaxes({
+        grossAmount: issSimBaseValue,
+        issBasePercent: 100,
+        issDeductionMode: 'valor',
+        issDeductionValue: 0,
+        issRate: 0,
+        issRetained: false,
+        issOperationNature: 'tributavel',
+        approxTaxRate: 0,
+        irrfBasePercent: 100,
+        irrfRate: 0,
+        inssBasePercent: 100,
+        inssRate: 0,
+        csrfBasePercent: 100,
+        csrfRate: 0,
+        pisCofinsCsllType: '0',
+        deductFederalFromNet: false,
+      });
+    }
+
+    return calculateNfseTaxes({
+      grossAmount: issSimBaseValue,
+      issBasePercent: currentService.iss_base_percent,
+      issDeductionMode: currentService.iss_deduction_mode,
+      issDeductionValue: currentService.iss_deduction_value,
+      issRate: currentService.iss_rate,
+      issRetained: currentService.iss_retained,
+      issOperationNature: currentService.iss_operation_nature,
+      approxTaxRate: currentService.approx_tax_rate,
+      irrfBasePercent: 100,
+      irrfRate: 0,
+      inssBasePercent: 100,
+      inssRate: 0,
+      csrfBasePercent: 100,
+      csrfRate: 0,
+      pisCofinsCsllType: '0',
+      deductFederalFromNet: false,
+    });
+  }, [issSimBaseValue, currentService]);
+
+  const federalPreview = useMemo(() => {
+    if (!currentService) {
+      return calculateNfseTaxes({
+        grossAmount: fedSimBaseValue,
+        issBasePercent: 100,
+        issDeductionMode: 'valor',
+        issDeductionValue: 0,
+        issRate: 0,
+        issRetained: false,
+        issOperationNature: 'tributavel',
+        approxTaxRate: 0,
+        irrfBasePercent: 100,
+        irrfRate: 0,
+        inssBasePercent: 100,
+        inssRate: 0,
+        csrfBasePercent: 100,
+        csrfRate: 0,
+        pisCofinsCsllType: '0',
+        deductFederalFromNet: true,
+      });
+    }
+
+    return calculateNfseTaxes({
+      grossAmount: fedSimBaseValue,
+      issBasePercent: 100,
+      issDeductionMode: 'valor',
+      issDeductionValue: 0,
+      issRate: 0,
+      issRetained: false,
+      issOperationNature: 'tributavel',
+      approxTaxRate: 0,
+      irrfBasePercent: 100,
+      irrfRate: currentService.irrf_rate,
+      inssBasePercent: currentService.inss_base_percent,
+      inssDeductionMode: currentService.inss_deduction_mode,
+      inssDeductionValue: currentService.inss_deduction_value,
+      inssRate: currentService.inss_rate,
+      csrfBasePercent: 100,
+      csrfRate: currentService.csrf_rate,
+      pisCofinsCsllType: currentService.pis_cofins_csll_type,
+      deductFederalFromNet: currentService.deduct_federal_from_net,
+    });
+  }, [fedSimBaseValue, currentService]);
+
+  const handleSave = async () => {
+    if (!selectedClient) {
+      setActiveTab('prestador');
+      addToast('warning', 'Prestador obrigatório', 'Selecione o cliente Prestador na aba #1.');
+      return;
+    }
+
+    const emptyNationalCodeIdx = form.services.findIndex((s) => !s.national_code.trim());
+    if (emptyNationalCodeIdx !== -1) {
+      setActiveTab('servico');
+      setActiveServiceSubTab('geral');
+      setSelectedServiceIndex(emptyNationalCodeIdx);
+      addToast('warning', 'Código Nacional obrigatório', `Informe o Código Nacional do Serviço ${emptyNationalCodeIdx + 1}.`);
+      return;
+    }
+
+    const invalidRecipientIdx = form.recipients.findIndex((r) => !r.legal_name.trim() || !r.document_number.trim());
+    if (invalidRecipientIdx !== -1) {
+      setActiveTab('tomador');
+      setSelectedRecipientIndex(invalidRecipientIdx);
+      addToast('warning', 'Tomador incompleto', `Informe Razão Social e Documento no Tomador ${invalidRecipientIdx + 1}.`);
+      return;
+    }
+
+    if (form.credential_mode === 'certificado_cliente' && form.cert_cnpj) {
+      if (normalizeDocumentDigits(form.cert_cnpj) !== normalizeDocumentDigits(selectedClient.document)) {
+        setActiveTab('credenciais');
+        addToast('error', 'Trava de Segurança', 'O certificado A1 anexado não pertence ao CNPJ do Prestador.');
+        return;
+      }
+    }
+
+    try {
+      setIsSaving(true);
+      const updatedForm: NfsePattern = {
+        ...form,
+        has_secret_configured:
+          form.has_secret_configured ||
+          (form.credential_mode === 'portal_nacional' && Boolean(form.portal_username && portalPassword)) ||
+          form.credential_mode === 'contador_procuracao',
+        credential_verified:
+          form.credential_verified ||
+          form.credential_mode === 'contador_procuracao' ||
+          (form.credential_mode === 'portal_nacional' && Boolean(form.portal_username)),
+      };
+
+      const saved = await saveNfsePattern({
+        pattern: updatedForm,
+        officialClient: selectedClient,
+        userId,
+      });
+
+      addToast('success', 'Padrão NFS-e salvo', `Configuração de ${selectedClient.tradeName || selectedClient.companyName} salva com sucesso.`);
+      onSaved(saved);
+      onClose();
+    } catch (err: any) {
+      addToast('error', 'Erro ao salvar padrão', err?.message || 'Não foi possível salvar o padrão NFS-e.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const tabs: { id: PatternFormTab; num: string; label: string; icon: React.ReactNode; badge?: number }[] = [
+    { id: 'prestador', num: '#1', label: 'Prestador', icon: <Building2 size={14} /> },
+    { id: 'servico', num: '#2', label: 'Serviço', icon: <Briefcase size={14} />, badge: form.services.length },
+    { id: 'tomador', num: '#3', label: 'Tomador', icon: <Users size={14} />, badge: form.recipients.length },
+    { id: 'credenciais', num: '#4', label: 'Credenciais', icon: <ShieldCheck size={14} /> },
+  ];
+
+  const serviceSubTabs: { id: ServiceDetailSubTab; label: string; icon: React.ReactNode; highlight?: boolean }[] = [
+    { id: 'geral', label: 'Dados & Descrição', icon: <FileText size={13} /> },
+    { id: 'issqn', label: 'ISSQN', icon: <Calculator size={13} /> },
+    { id: 'retencao', label: 'Retenção Federal', icon: <Landmark size={13} /> },
+    { id: 'ibs_cbs', label: 'IBS e CBS', icon: <Tag size={13} /> },
+    {
+      id: 'exportacao',
+      label: 'Exportação',
+      icon: <Globe size={13} />,
+      highlight: currentService?.iss_operation_nature === 'exportacao',
+    },
+  ];
+
+  return (
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      size="6xl"
+      backdropClassName="bg-slate-950/15 dark:bg-slate-950/35 backdrop-blur-sm"
+      footerClassName="glass-card-inset"
+      title={
+        <div className="flex items-center gap-3">
+          <div className="p-2 bg-slate-50 dark:bg-slate-800/50 glass-control-pill border border-slate-100 dark:border-slate-700/50 rounded-lg flex-shrink-0 shadow-sm">
+            <Briefcase size={18} className="text-slate-500 dark:text-slate-400" />
+          </div>
+          <div className="flex flex-col">
+            <h1 className="text-xs sm:text-sm font-black text-slate-500 dark:text-slate-400 tracking-[0.3em] uppercase leading-none">
+              {editingPattern ? 'Editar Padrão NFS-e' : 'Novo Padrão NFS-e'}
+            </h1>
+            <div className="h-0.5 w-6 bg-indigo-500/30 dark:bg-indigo-400/20 mt-1.5 rounded-full" />
+            <span className="text-[11px] text-slate-400 dark:text-slate-400 font-medium mt-1 tracking-tight">
+              Estruture prestador, serviços com tributação individual (ISSQN, Retenções e IBS/CBS), tomadores e credenciais.
+            </span>
+          </div>
+        </div>
+      }
+      footer={
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 w-full">
+          <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+            {selectedClient ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30 font-medium">
+                <Lock size={12} />
+                CNPJ Travado: {formatCpfCnpjDisplay(selectedClient.document)}
+              </span>
+            ) : (
+              <span>Selecione o Prestador na aba #1</span>
+            )}
+          </div>
+          <div className="flex items-center gap-2.5 justify-end">
+            <Button variant="ghost" onClick={onClose} disabled={isSaving} className="glass-control-pill">
+              Cancelar
+            </Button>
+            <Button onClick={handleSave} loading={isSaving} icon={<CheckCircle2 size={16} />}>
+              Salvar Padrão NFS-e
+            </Button>
+          </div>
+        </div>
+      }
+    >
+      <div className="space-y-5">
+        {/* Barra das 4 Abas Principais (#1 a #4) */}
+        <div className="flex flex-wrap gap-1.5 p-1.5 rounded-xl bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/70 glass-chat-tab-bar">
+          {tabs.map((tab) => {
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                  isActive
+                    ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm glass-chat-tab-active'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-slate-800'
+                }`}
+              >
+                <span className="text-[10px] font-black opacity-75">{tab.num}</span>
+                {tab.icon}
+                <span>{tab.label}</span>
+                {tab.badge !== undefined && (
+                  <span className="ml-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300">
+                    {tab.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* #1 PRESTADOR */}
+        {activeTab === 'prestador' && (
+          <div className="space-y-4">
+            {/* Cartão Unificado do Prestador: Linha #1 (Destaque) + Linha #2 (Barra Integrada) */}
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/85 dark:bg-slate-900/55 glass-surface shadow-sm overflow-hidden">
+              {/* #1 Selecionar Prestador + Ambiente de Emissão */}
+              <div className="p-4 sm:p-5 bg-white/70 dark:bg-slate-900/50 border-b border-slate-200/80 dark:border-white/10 glass-card-inset">
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
+                  <div className="lg:col-span-7 xl:col-span-8">
+                    <SearchableSelect
+                      label="Prestador (Cliente cadastrado no Task Account) *"
+                      placeholder="Busque por Razão Social ou Fantasia..."
+                      value={form.client_id}
+                      disabled={Boolean(editingPattern)}
+                      onChange={handleSelectEmitterClient}
+                      triggerClassName="glass-chat-field"
+                      options={availableClients.map((c) => ({
+                        value: c.id,
+                        label: c.companyName,
+                      }))}
+                    />
+                  </div>
+                  <div className="lg:col-span-5 xl:col-span-4">
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between h-5">
+                        <label className="text-xs font-medium text-slate-500 dark:text-slate-400 leading-none">
+                          Ambiente de Emissão
+                        </label>
+                        <span
+                          className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                            form.environment === 'producao'
+                              ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200/80 dark:border-emerald-500/30'
+                              : 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200/80 dark:border-amber-500/30'
+                          }`}
+                        >
+                          {form.environment === 'producao' ? 'Validade Fiscal' : 'Sem Validade'}
+                        </span>
+                      </div>
+                      <div className="h-10 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 glass-chat-tab-bar grid grid-cols-2 gap-1">
+                        <Tooltip content="Homologação: ambiente de testes sem validade fiscal" position="top">
+                          <button
+                            type="button"
+                            onClick={() => setForm((p) => ({ ...p, environment: 'homologacao' }))}
+                            className={`w-full h-full rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                              form.environment === 'homologacao'
+                                ? 'bg-white dark:bg-slate-900 text-amber-600 dark:text-amber-400 border border-amber-200/80 dark:border-amber-500/35 shadow-sm glass-chat-tab-active'
+                                : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                            }`}
+                          >
+                            <span
+                              className={`w-2 h-2 rounded-full transition-colors ${
+                                form.environment === 'homologacao'
+                                  ? 'bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.55)]'
+                                  : 'bg-slate-300 dark:bg-slate-600'
+                              }`}
+                            />
+                            <span>Homologação</span>
+                          </button>
+                        </Tooltip>
+                        <Tooltip content="Produção: transmissão oficial com validade fiscal" position="top">
+                          <button
+                            type="button"
+                            onClick={() => setForm((p) => ({ ...p, environment: 'producao' }))}
+                            className={`w-full h-full rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                              form.environment === 'producao'
+                                ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 border border-emerald-200/80 dark:border-emerald-500/35 shadow-sm glass-chat-tab-active'
+                                : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                            }`}
+                          >
+                            <span
+                              className={`w-2 h-2 rounded-full transition-colors ${
+                                form.environment === 'producao'
+                                  ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.55)]'
+                                  : 'bg-slate-300 dark:bg-slate-600'
+                              }`}
+                            />
+                            <span>Produção</span>
+                          </button>
+                        </Tooltip>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* #2 Faixa Integrada: CNPJ, IM, Cidade/UF, Regime e Código IBGE Prestador */}
+              <div className="px-4 sm:px-5 py-3.5 bg-slate-50/75 dark:bg-slate-950/25 glass-chat-canvas">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-stretch">
+                  <div className="lg:col-span-3 min-h-[54px] px-3 py-2 rounded-xl bg-white/80 dark:bg-slate-900/60 border border-slate-200/80 dark:border-white/10 glass-chat-item flex flex-col justify-center">
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-400 leading-none">
+                      <Lock size={10} className="text-emerald-500 shrink-0" />
+                      CNPJ
+                    </span>
+                    <span className="text-xs font-semibold font-mono tabular-nums text-slate-800 dark:text-slate-100 truncate mt-1.5 leading-none">
+                      {formatCpfCnpjDisplay(selectedClient?.document || form.emitter_cnpj) || 'Não selecionado'}
+                    </span>
+                  </div>
+
+                  <div className="lg:col-span-2 min-h-[54px] px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20 transition-all glass-chat-field flex flex-col justify-center">
+                    <label
+                      htmlFor="nfse-emitter-im"
+                      className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-400 leading-none cursor-text truncate"
+                    >
+                      Inscrição Municipal (IM)
+                    </label>
+                    <input
+                      id="nfse-emitter-im"
+                      type="text"
+                      value={form.emitter_municipal_registration}
+                      onChange={(e) => setForm((p) => ({ ...p, emitter_municipal_registration: e.target.value }))}
+                      placeholder="Ex.: 1234567"
+                      className="w-full bg-transparent text-xs font-semibold text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none mt-1.5 leading-none"
+                    />
+                  </div>
+
+                  <div className="lg:col-span-3 min-h-[54px] px-3 py-2 rounded-xl bg-white/80 dark:bg-slate-900/60 border border-slate-200/80 dark:border-white/10 glass-chat-item flex flex-col justify-center">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-400 leading-none">
+                      Cidade / UF
+                    </span>
+                    <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate mt-1.5 leading-none">
+                      {selectedClient?.city || form.emitter_city || '-'}
+                      {selectedClient?.state || form.emitter_state ? ` / ${selectedClient?.state || form.emitter_state}` : ''}
+                    </span>
+                  </div>
+
+                  <div className="lg:col-span-2 min-h-[54px] px-3 py-2 rounded-xl bg-white/80 dark:bg-slate-900/60 border border-slate-200/80 dark:border-white/10 glass-chat-item flex flex-col justify-center">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-400 leading-none">
+                      Regime
+                    </span>
+                    <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate mt-1.5 leading-none">
+                      {(selectedClient?.tax_regime && TAX_REGIME_LABELS[selectedClient.tax_regime]) ||
+                        selectedClient?.tax_regime ||
+                        'Não informado'}
+                    </span>
+                  </div>
+
+                  <div className="lg:col-span-2 min-h-[54px] px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20 transition-all glass-chat-field flex flex-col justify-center">
+                    <div className="flex items-center justify-between gap-1">
+                      <label
+                        htmlFor="nfse-emitter-ibge"
+                        className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-400 leading-none cursor-text truncate"
+                      >
+                        Cód. IBGE Prestador
+                      </label>
+                      <Tooltip content="Código IBGE do Município Prestador (7 dígitos)" position="top">
+                        <span className="text-[9px] font-bold text-indigo-500 dark:text-indigo-400 cursor-help leading-none">?</span>
+                      </Tooltip>
+                    </div>
+                    <input
+                      id="nfse-emitter-ibge"
+                      type="text"
+                      inputMode="numeric"
+                      value={form.emitter_ibge_code}
+                      onChange={(e) =>
+                        setForm((p) => ({
+                          ...p,
+                          emitter_ibge_code: e.target.value.replace(/\D/g, '').slice(0, 7),
+                        }))
+                      }
+                      placeholder="3550308"
+                      className="w-full bg-transparent text-xs font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none mt-1.5 leading-none"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* #3 Série RPS/DPS, Próxima DPS, Simples Nacional e Regime Especial */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3.5 items-end">
+              <div className="lg:col-span-2">
+                <Input
+                  label="Série RPS / DPS"
+                  value={form.dps_series}
+                  onChange={(e) => setForm((p) => ({ ...p, dps_series: e.target.value }))}
+                  placeholder="1"
+                  className="glass-chat-field"
+                />
+              </div>
+              <div className="lg:col-span-2">
+                <Input
+                  label="Próxima DPS"
+                  type="number"
+                  min={1}
+                  value={form.dps_next_number}
+                  onChange={(e) => setForm((p) => ({ ...p, dps_next_number: Math.max(1, Number(e.target.value) || 1) }))}
+                  className="glass-chat-field"
+                />
+              </div>
+              <div className="lg:col-span-4">
+                <Select
+                  label="Optante Simples Nacional (opSimpNac)"
+                  value={form.simples_optant}
+                  onChange={(e) => setForm((p) => ({ ...p, simples_optant: e.target.value as NfsePattern['simples_optant'] }))}
+                  options={SIMPLES_OPTANT_OPTIONS}
+                  className="glass-chat-field"
+                />
+              </div>
+              <div className="lg:col-span-4">
+                <Select
+                  label="Regime Especial de Tributação"
+                  value={form.special_tax_regime}
+                  onChange={(e) => setForm((p) => ({ ...p, special_tax_regime: e.target.value }))}
+                  options={SPECIAL_TAX_REGIME_OPTIONS}
+                  className="glass-chat-field"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* #2 SERVIÇO (1 ou + com sub-abas ISSQN, Retenção Federal e IBS/CBS por serviço) */}
+        {activeTab === 'servico' && currentService && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            {/* Lista lateral de Serviços do Padrão */}
+            <div className="lg:col-span-4 space-y-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 glass-card-inset">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                  Serviços ({form.services.length})
+                </span>
+                <Button size="sm" variant="secondary" icon={<Plus size={13} />} onClick={handleAddService}>
+                  Adicionar
+                </Button>
+              </div>
+              <div className="space-y-1.5 max-h-[460px] overflow-y-auto custom-scrollbar pr-1">
+                {form.services.map((svc, idx) => {
+                  const isSelected = idx === selectedServiceIndex;
+                  const hasFedRetention = svc.irrf_rate > 0 || svc.inss_rate > 0 || (svc.pis_cofins_csll_type !== '0' && svc.csrf_rate > 0);
+                  return (
+                    <div
+                      key={svc.id}
+                      onClick={() => setSelectedServiceIndex(idx)}
+                      className={`p-2.5 rounded-lg border cursor-pointer transition-all flex items-center justify-between gap-2 ${
+                        isSelected
+                          ? 'bg-indigo-50 dark:bg-indigo-500/15 border-indigo-300 dark:border-indigo-500/40 glass-chat-item-active'
+                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 glass-chat-item'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                            {svc.service_title || `Serviço ${idx + 1}`}
+                          </span>
+                          {idx === 0 && (
+                            <span className="text-[9px] px-1.5 py-0.2 rounded bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 font-bold">
+                              Principal
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                          cTribNac: {svc.national_code || '—'}
+                        </div>
+                        <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap gap-x-2">
+                          <span>
+                            ISS: {svc.iss_rate.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%
+                            {svc.iss_retained ? ' (Retido)' : ''}
+                          </span>
+                          {hasFedRetention && (
+                            <span className="text-amber-600 dark:text-amber-400 font-semibold">• c/ Ret. Federal</span>
+                          )}
+                        </div>
+                      </div>
+                      {form.services.length > 1 && (
+                        <Tooltip content="Remover serviço" position="top">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleRemoveService(idx);
+                            }}
+                            className="p-1.5 rounded-md text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </Tooltip>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Editor do Serviço selecionado com suas sub-abas tributárias */}
+            <div className="lg:col-span-8 space-y-4">
+              {/* Barra de Sub-Abas do Serviço */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
+                <div className="flex flex-wrap gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/70 glass-chat-tab-bar">
+                  {serviceSubTabs.map((sub) => {
+                    const isSubActive = activeServiceSubTab === sub.id;
+                    return (
+                      <button
+                        key={sub.id}
+                        type="button"
+                        onClick={() => setActiveServiceSubTab(sub.id)}
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
+                          isSubActive
+                            ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs glass-chat-tab-active'
+                            : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        {sub.icon}
+                        <span>{sub.label}</span>
+                        {sub.highlight && (
+                          <span className="w-2 h-2 rounded-full bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.65)]" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+                <span className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 truncate max-w-[200px]">
+                  {currentService.service_title || `Serviço ${selectedServiceIndex + 1}`}
+                </span>
+              </div>
+
+              {/* SUB-ABA 2.1: DADOS & DESCRIÇÃO */}
+              {activeServiceSubTab === 'geral' && (
+                <div className="space-y-4">
+                  {/* #1 Código Nacional + Descrição do Código */}
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                    <div className="sm:col-span-4">
+                      <Input
+                        label="Código Nacional (cTribNac) *"
+                        value={currentService.national_code}
+                        onChange={(e) => updateCurrentService({ national_code: e.target.value })}
+                        placeholder="Ex.: 17.19.01"
+                        className="glass-chat-field"
+                      />
+                    </div>
+                    <div className="sm:col-span-8">
+                      <Input
+                        label="Descrição do Código"
+                        value={currentService.service_title}
+                        onChange={(e) => updateCurrentService({ service_title: e.target.value })}
+                        placeholder="Ex.: Honorários Contábeis Mensais"
+                        className="glass-chat-field"
+                      />
+                    </div>
+                  </div>
+
+                  {/* #2 Código Municipal, Código NBS e Valor Programado */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <Input
+                      label="Código Municipal (cTribMun)"
+                      value={currentService.municipal_code}
+                      onChange={(e) => updateCurrentService({ municipal_code: e.target.value })}
+                      placeholder="Opcional"
+                      className="glass-chat-field"
+                    />
+                    <Input
+                      label="Código NBS"
+                      value={currentService.nbs_code}
+                      onChange={(e) => updateCurrentService({ nbs_code: e.target.value })}
+                      placeholder="Ex.: 1.1401.10.00"
+                      className="glass-chat-field"
+                    />
+                    <NfseNumericInput
+                      label="Valor Programado"
+                      nullable
+                      prefix="R$"
+                      value={currentService.default_amount}
+                      onChange={(val) => updateCurrentService({ default_amount: val })}
+                      placeholder="1.500,00"
+                      className="glass-chat-field"
+                    />
+                  </div>
+
+                  <NfseDescriptionTagEditor
+                    label="Descrição Padrão da NFS-e"
+                    value={currentService.description_template}
+                    onChange={(nextText) => updateCurrentService({ description_template: nextText })}
+                    tagValues={previewTagValues}
+                    onChangeTagValues={setPreviewTagValues}
+                    placeholder="Ex.: Serviços contábeis referente à competência {competencia}. Vencimento: {vencimento}."
+                  />
+                </div>
+              )}
+
+              {/* SUB-ABA 2.2: ISSQN DO SERVIÇO */}
+              {activeServiceSubTab === 'issqn' && (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-2.5">
+                      <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                        Local do Fornecimento
+                      </h4>
+                      <div className="grid grid-cols-3 gap-2">
+                        <div className="col-span-2">
+                          <Input
+                            label="Município"
+                            value={currentService.iss_supply_city}
+                            onChange={(e) => updateCurrentService({ iss_supply_city: e.target.value })}
+                            placeholder="Ex.: São Paulo"
+                            className="glass-chat-field"
+                          />
+                        </div>
+                        <Input
+                          label="UF"
+                          value={currentService.iss_supply_state}
+                          onChange={(e) => updateCurrentService({ iss_supply_state: e.target.value.toUpperCase().slice(0, 2) })}
+                          placeholder="SP"
+                          className="glass-chat-field"
+                        />
+                      </div>
+                      <Input
+                        label="Código IBGE (Fornecimento)"
+                        value={currentService.iss_supply_ibge}
+                        onChange={(e) => updateCurrentService({ iss_supply_ibge: e.target.value.replace(/\D/g, '').slice(0, 7) })}
+                        placeholder="7 dígitos"
+                        className="glass-chat-field"
+                      />
+                    </div>
+
+                    <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-2.5">
+                      <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                        Local de Incidência do ISSQN
+                      </h4>
+                      <div className="grid grid-cols-3 gap-2">
+                        <div className="col-span-2">
+                          <Input
+                            label="Município"
+                            value={currentService.iss_incidence_city}
+                            onChange={(e) => updateCurrentService({ iss_incidence_city: e.target.value })}
+                            placeholder="Ex.: São Paulo"
+                            className="glass-chat-field"
+                          />
+                        </div>
+                        <Input
+                          label="UF"
+                          value={currentService.iss_incidence_state}
+                          onChange={(e) => updateCurrentService({ iss_incidence_state: e.target.value.toUpperCase().slice(0, 2) })}
+                          placeholder="SP"
+                          className="glass-chat-field"
+                        />
+                      </div>
+                      <Input
+                        label="Código IBGE (Incidência)"
+                        value={currentService.iss_incidence_ibge}
+                        onChange={(e) => updateCurrentService({ iss_incidence_ibge: e.target.value.replace(/\D/g, '').slice(0, 7) })}
+                        placeholder="7 dígitos"
+                        className="glass-chat-field"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                    <Select
+                      label="Natureza da Operação *"
+                      value={currentService.iss_operation_nature}
+                      onChange={(e) =>
+                        updateCurrentService({
+                          iss_operation_nature: e.target.value as NfseServiceItem['iss_operation_nature'],
+                        })
+                      }
+                      options={ISSQN_NATURE_OPTIONS}
+                      className="glass-chat-field"
+                    />
+                    <div className="h-10 flex items-center justify-between px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 glass-chat-item">
+                      <span className="text-xs font-medium text-slate-700 dark:text-slate-200">
+                        ISSQN Retido
+                      </span>
+                      <Toggle
+                        checked={currentService.iss_retained}
+                        onChange={(checked) => updateCurrentService({ iss_retained: checked })}
+                      />
+                    </div>
+                    <NfseNumericInput
+                      label="Base de Cálculo ISSQN (%)"
+                      suffix="%"
+                      max={100}
+                      value={currentService.iss_base_percent}
+                      onChange={(val) => updateCurrentService({ iss_base_percent: val ?? 0 })}
+                      className="glass-chat-field"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <Select
+                      label="Tipo de Dedução"
+                      value={currentService.iss_deduction_mode}
+                      onChange={(e) =>
+                        updateCurrentService({ iss_deduction_mode: e.target.value as 'valor' | 'percentual' })
+                      }
+                      options={[
+                        { value: 'valor', label: 'Valor Fixo (R$)' },
+                        { value: 'percentual', label: 'Percentual (%)' },
+                      ]}
+                      className="glass-chat-field"
+                    />
+                    <NfseNumericInput
+                      label={currentService.iss_deduction_mode === 'percentual' ? 'Deduções (%)' : 'Deduções (R$)'}
+                      prefix={currentService.iss_deduction_mode === 'valor' ? 'R$' : undefined}
+                      suffix={currentService.iss_deduction_mode === 'percentual' ? '%' : undefined}
+                      max={currentService.iss_deduction_mode === 'percentual' ? 100 : undefined}
+                      value={currentService.iss_deduction_value}
+                      onChange={(val) => updateCurrentService({ iss_deduction_value: val ?? 0 })}
+                      className="glass-chat-field"
+                    />
+                    <NfseNumericInput
+                      label="Alíquota ISSQN (%)"
+                      suffix="%"
+                      max={10}
+                      value={currentService.iss_rate}
+                      onChange={(val) => updateCurrentService({ iss_rate: val ?? 0 })}
+                      className="glass-chat-field"
+                    />
+                    <NfseNumericInput
+                      label="Aprox. Impostos (% IBPT)"
+                      suffix="%"
+                      value={currentService.approx_tax_rate}
+                      onChange={(val) => updateCurrentService({ approx_tax_rate: val ?? 0 })}
+                      className="glass-chat-field"
+                    />
+                  </div>
+
+                  {currentService.iss_operation_nature !== 'tributavel' && (
+                    <Input
+                      label="Justificativa / Amparo Legal (Imune, Exportação ou Não Incidência)"
+                      value={currentService.iss_exigibility_note}
+                      onChange={(e) => updateCurrentService({ iss_exigibility_note: e.target.value })}
+                      placeholder="Informe o amparo legal ou número do processo quando aplicável"
+                      className="glass-chat-field"
+                    />
+                  )}
+
+                  <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 glass-card-inset flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="w-full sm:w-48">
+                      <NfseNumericInput
+                        label="Simular p/ Valor (R$)"
+                        prefix="R$"
+                        value={issSimBaseValue}
+                        onChange={(val) => setIssSimBaseValue(val ?? 0)}
+                        className="glass-chat-field"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 flex-1 text-xs">
+                      <div>
+                        <span className="text-slate-400 block">Deduções</span>
+                        <strong className="text-slate-800 dark:text-slate-100">{formatCurrencyBRL(issPreview.deductionsAmount)}</strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block">Base ISSQN</span>
+                        <strong className="text-slate-800 dark:text-slate-100">{formatCurrencyBRL(issPreview.issBase)}</strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block">Valor ISSQN</span>
+                        <strong className="text-indigo-600 dark:text-indigo-400">{formatCurrencyBRL(issPreview.issAmount)}</strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block">Aprox. Impostos</span>
+                        <strong className="text-slate-800 dark:text-slate-100">{formatCurrencyBRL(issPreview.approxTaxAmount)}</strong>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* SUB-ABA 2.3: RETENÇÃO FEDERAL DO SERVIÇO */}
+              {activeServiceSubTab === 'retencao' && (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-end">
+                    <Select
+                      label="Tipo de Retenção PIS / COFINS / CSLL (CSRF) *"
+                      value={currentService.pis_cofins_csll_type}
+                      onChange={(e) =>
+                        updateCurrentService({ pis_cofins_csll_type: e.target.value as PisCofinsCsllRetentionType })
+                      }
+                      options={PIS_COFINS_CSLL_OPTIONS}
+                      className="glass-chat-field"
+                    />
+                    <div className="flex items-center justify-between p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 glass-chat-item">
+                      <div>
+                        <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 block">
+                          Abater retenções do Valor Líquido
+                        </span>
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                          Subtrai IRRF, INSS e CSRF do líquido da nota
+                        </span>
+                      </div>
+                      <Toggle
+                        checked={currentService.deduct_federal_from_net}
+                        onChange={(checked) => updateCurrentService({ deduct_federal_from_net: checked })}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-stretch">
+                    {/* Coluna 1: IRRF acima de CSRF (Base sempre 100% do bruto) */}
+                    <div className="flex flex-col gap-3">
+                      <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                            IRRF
+                          </h4>
+                          <span className="text-[10px] font-medium text-slate-400 dark:text-slate-400">
+                            Base: 100% bruto
+                          </span>
+                        </div>
+                        <NfseNumericInput
+                          label="Alíquota IRRF (%)"
+                          suffix="%"
+                          max={100}
+                          value={currentService.irrf_rate}
+                          onChange={(val) => updateCurrentService({ irrf_rate: val ?? 0 })}
+                          className="glass-chat-field"
+                        />
+                        <div className="pt-2 border-t border-slate-200/70 dark:border-slate-700/60 flex justify-between text-xs">
+                          <span className="text-slate-500 dark:text-slate-400">Simulado:</span>
+                          <strong className="text-slate-800 dark:text-slate-100">{formatCurrencyBRL(federalPreview.irrfAmount)}</strong>
+                        </div>
+                      </div>
+
+                      <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                            CSRF (PIS/COFINS/CSLL)
+                          </h4>
+                          <span className="text-[10px] font-medium text-slate-400 dark:text-slate-400">
+                            Base: 100% bruto
+                          </span>
+                        </div>
+                        <NfseNumericInput
+                          label="Alíquota CSRF (%)"
+                          suffix="%"
+                          max={100}
+                          value={currentService.csrf_rate}
+                          onChange={(val) => updateCurrentService({ csrf_rate: val ?? 0 })}
+                          className="glass-chat-field"
+                        />
+                        <div className="pt-2 border-t border-slate-200/70 dark:border-slate-700/60 flex justify-between text-xs">
+                          <span className="text-slate-500 dark:text-slate-400">Simulado:</span>
+                          <strong className="text-slate-800 dark:text-slate-100">
+                            {currentService.pis_cofins_csll_type === '0' ? 'Não retido' : formatCurrencyBRL(federalPreview.csrfAmount)}
+                          </strong>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Coluna 2: INSS com alternância ($) Dedução vs (%) Base */}
+                    <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 glass-card-inset flex flex-col justify-between gap-3">
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                            INSS
+                          </h4>
+                          <span className="text-[10px] font-medium text-slate-400 dark:text-slate-400">
+                            {currentService.inss_deduction_mode === 'valor' ? 'Dedução em R$' : 'Redução em %'}
+                          </span>
+                        </div>
+
+                        <NfseNumericInput
+                          label={currentService.inss_deduction_mode === 'valor' ? 'Dedução da Base ($)' : 'Base de Cálculo (%)'}
+                          labelAction={
+                            <div className="inline-flex items-center p-0.5 gap-0.5 rounded-lg bg-slate-200/80 dark:bg-slate-800/90 border border-slate-300/80 dark:border-slate-700 glass-chat-tab-bar shadow-inner">
+                              <Tooltip content="Deduzir valor fixo (R$) da base do INSS" position="top">
+                                <button
+                                  type="button"
+                                  onClick={() => updateCurrentService({ inss_deduction_mode: 'valor' })}
+                                  className={`min-w-[34px] px-2.5 py-1 rounded-md text-xs font-extrabold leading-none flex items-center justify-center transition-all cursor-pointer ${
+                                    currentService.inss_deduction_mode === 'valor'
+                                      ? 'bg-emerald-600 dark:bg-emerald-500 text-white shadow-sm'
+                                      : 'text-slate-600 dark:text-slate-300 hover:bg-white/80 dark:hover:bg-slate-700 hover:text-slate-900 dark:hover:text-white'
+                                  }`}
+                                >
+                                  R$
+                                </button>
+                              </Tooltip>
+                              <Tooltip content="Aplicar percentual (%) sobre o bruto para a base do INSS" position="top">
+                                <button
+                                  type="button"
+                                  onClick={() => updateCurrentService({ inss_deduction_mode: 'percentual' })}
+                                  className={`min-w-[34px] px-2.5 py-1 rounded-md text-xs font-extrabold leading-none flex items-center justify-center transition-all cursor-pointer ${
+                                    currentService.inss_deduction_mode === 'percentual'
+                                      ? 'bg-indigo-600 dark:bg-indigo-500 text-white shadow-sm'
+                                      : 'text-slate-600 dark:text-slate-300 hover:bg-white/80 dark:hover:bg-slate-700 hover:text-slate-900 dark:hover:text-white'
+                                  }`}
+                                >
+                                  %
+                                </button>
+                              </Tooltip>
+                            </div>
+                          }
+                          prefix={currentService.inss_deduction_mode === 'valor' ? 'R$' : undefined}
+                          suffix={currentService.inss_deduction_mode === 'percentual' ? '%' : undefined}
+                          max={currentService.inss_deduction_mode === 'percentual' ? 100 : undefined}
+                          value={
+                            currentService.inss_deduction_mode === 'valor'
+                              ? currentService.inss_deduction_value
+                              : currentService.inss_base_percent
+                          }
+                          onChange={(val) =>
+                            updateCurrentService(
+                              currentService.inss_deduction_mode === 'valor'
+                                ? { inss_deduction_value: val ?? 0 }
+                                : { inss_base_percent: val ?? 0 }
+                            )
+                          }
+                          className="glass-chat-field"
+                        />
+
+                        <NfseNumericInput
+                          label="Alíquota INSS (%)"
+                          suffix="%"
+                          max={100}
+                          value={currentService.inss_rate}
+                          onChange={(val) => updateCurrentService({ inss_rate: val ?? 0 })}
+                          className="glass-chat-field"
+                        />
+                      </div>
+
+                      <div className="pt-2.5 border-t border-slate-200/70 dark:border-slate-700/60 flex items-center justify-between gap-3 text-xs">
+                        <div>
+                          <span className="text-slate-400 block text-[10px]">Base INSS</span>
+                          <strong className="text-slate-700 dark:text-slate-200">{formatCurrencyBRL(federalPreview.inssBase)}</strong>
+                        </div>
+                        <div className="text-right">
+                          <span className="text-slate-500 dark:text-slate-400 block text-[10px]">Simulado</span>
+                          <strong className="text-slate-800 dark:text-slate-100">{formatCurrencyBRL(federalPreview.inssAmount)}</strong>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 glass-card-inset flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="w-full sm:w-48">
+                      <NfseNumericInput
+                        label="Base Simulação (R$)"
+                        prefix="R$"
+                        value={fedSimBaseValue}
+                        onChange={(val) => setFedSimBaseValue(val ?? 0)}
+                        className="glass-chat-field"
+                      />
+                    </div>
+                    <div className="flex items-center gap-6 text-xs">
+                      <div>
+                        <span className="text-slate-400 block">Total Retenções Federais</span>
+                        <strong className="text-rose-600 dark:text-rose-400">{formatCurrencyBRL(federalPreview.totalFederalRetained)}</strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block">Líquido Estimado (sem ISS)</span>
+                        <strong className="text-emerald-600 dark:text-emerald-400">{formatCurrencyBRL(federalPreview.netAmount)}</strong>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* SUB-ABA 2.4: IBS E CBS DO SERVIÇO */}
+              {activeServiceSubTab === 'ibs_cbs' && (
+                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-4">
+                  <div>
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                      IBS e CBS (Reforma Tributária / Padrão Nacional)
+                    </h4>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      Parametrização específica vinculada ao código deste serviço.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <Input
+                      label="Código de Situação Tributária (CST)"
+                      value={currentService.ibs_cbs_cst}
+                      onChange={(e) => updateCurrentService({ ibs_cbs_cst: e.target.value })}
+                      placeholder="Ex.: 000"
+                      className="glass-chat-field"
+                    />
+                    <Input
+                      label="Classificação Tributária (cClassTrib)"
+                      value={currentService.ibs_cbs_cclasstrib}
+                      onChange={(e) => updateCurrentService({ ibs_cbs_cclasstrib: e.target.value })}
+                      placeholder="Ex.: 000001"
+                      className="glass-chat-field"
+                    />
+                    <Input
+                      label="IndOp (Indicador Operação)"
+                      value={currentService.ibs_cbs_indop}
+                      onChange={(e) => updateCurrentService({ ibs_cbs_indop: e.target.value })}
+                      placeholder="Ex.: 01"
+                      className="glass-chat-field"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <NfseNumericInput
+                      label="Alíquota IBS (%) - Opcional"
+                      suffix="%"
+                      value={currentService.ibs_rate}
+                      onChange={(val) => updateCurrentService({ ibs_rate: val ?? 0 })}
+                      className="glass-chat-field"
+                    />
+                    <NfseNumericInput
+                      label="Alíquota CBS (%) - Opcional"
+                      suffix="%"
+                      value={currentService.cbs_rate}
+                      onChange={(val) => updateCurrentService({ cbs_rate: val ?? 0 })}
+                      className="glass-chat-field"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* SUB-ABA 2.5: EXPORTAÇÃO DE SERVIÇOS (COMÉRCIO EXTERIOR) */}
+              {activeServiceSubTab === 'exportacao' && (
+                <div className="space-y-4">
+                  <div
+                    className={`p-3 rounded-xl border text-xs flex items-center gap-2.5 ${
+                      currentService.iss_operation_nature === 'exportacao'
+                        ? 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/30 text-emerald-800 dark:text-emerald-200'
+                        : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 glass-card-inset'
+                    }`}
+                  >
+                    <Globe size={16} className={currentService.iss_operation_nature === 'exportacao' ? 'text-emerald-500 shrink-0' : 'text-slate-400 shrink-0'} />
+                    <span>
+                      {currentService.iss_operation_nature === 'exportacao'
+                        ? 'Natureza "Exportação" ativa no ISSQN — preencha os parâmetros de Comércio Exterior exigidos pelo Emissor Nacional.'
+                        : 'Parâmetros opcionais para prestação de serviços ao exterior (utilizados quando a Natureza da Operação no ISSQN for "Exportação").'}
+                    </span>
+                  </div>
+
+                  {/* Bloco 1: Operação e Moeda */}
+                  <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3.5">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                      Operação e Moeda Estrangeira
+                    </h4>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <Select
+                        label="Modo de Prestação"
+                        value={currentService.export_mode}
+                        onChange={(e) => updateCurrentService({ export_mode: e.target.value })}
+                        options={EXPORT_MODE_OPTIONS}
+                        className="glass-chat-field"
+                      />
+                      <Select
+                        label="Vínculo entre as partes no negócio"
+                        value={currentService.export_party_link}
+                        onChange={(e) => updateCurrentService({ export_party_link: e.target.value })}
+                        options={EXPORT_PARTY_LINK_OPTIONS}
+                        className="glass-chat-field"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+                      <div className="sm:col-span-5 flex flex-col gap-1.5">
+                        <div className="flex items-center justify-between gap-2 h-5">
+                          <label
+                            htmlFor="nfse-export-currency"
+                            className="text-xs font-medium text-slate-500 dark:text-slate-400 leading-none"
+                          >
+                            Moeda
+                          </label>
+                          <Tooltip content="Abrir tabela de códigos de moeda dos países (pt.iban.com)" position="top">
+                            <a
+                              href="https://pt.iban.com/currency-codes"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline leading-none"
+                            >
+                              <span>Códigos de moeda</span>
+                              <ExternalLink size={11} />
+                            </a>
+                          </Tooltip>
+                        </div>
+                        <Input
+                          id="nfse-export-currency"
+                          value={currentService.export_currency_code}
+                          onChange={(e) =>
+                            updateCurrentService({
+                              export_currency_code: e.target.value.replace(/[^0-9A-Za-z]/g, '').toUpperCase().slice(0, 5),
+                            })
+                          }
+                          placeholder="818"
+                          className="glass-chat-field font-mono tabular-nums"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-7">
+                        <NfseNumericInput
+                          label="Valor do serviço em moeda estrangeira"
+                          nullable
+                          value={currentService.export_foreign_amount}
+                          onChange={(val) => updateCurrentService({ export_foreign_amount: val })}
+                          placeholder="0,00"
+                          className="glass-chat-field"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Bloco 2: Fomento ao Comércio Exterior, Bens e MDIC */}
+                  <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3.5">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                      Comércio Exterior e MDIC
+                    </h4>
+
+                    <Select
+                      label="Mecanismo de apoio ao Comércio Exterior"
+                      value={currentService.export_mec_comex_emitter}
+                      onChange={(e) => updateCurrentService({ export_mec_comex_emitter: e.target.value })}
+                      options={EXPORT_MEC_COMEX_EMITTER_OPTIONS}
+                      className="glass-chat-field"
+                    />
+
+                    <Select
+                      label="Mecanismo de apoio ao Comércio Exterior utilizado pelo tomador do serviço"
+                      value={currentService.export_mec_comex_recipient}
+                      onChange={(e) => updateCurrentService({ export_mec_comex_recipient: e.target.value })}
+                      options={EXPORT_MEC_COMEX_RECIPIENT_OPTIONS}
+                      className="glass-chat-field"
+                    />
+
+                    <Select
+                      label="Existe vínculo da operação à movimentação temporária de bens?"
+                      value={currentService.export_temp_goods_link}
+                      onChange={(e) => updateCurrentService({ export_temp_goods_link: e.target.value })}
+                      options={EXPORT_TEMP_GOODS_LINK_OPTIONS}
+                      className="glass-chat-field"
+                    />
+
+                    <div className="p-3 rounded-xl bg-white/80 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 glass-chat-item flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <span className="text-xs font-medium text-slate-700 dark:text-slate-200 leading-snug">
+                        Deseja compartilhar a NFS-e que será gerada a partir desta DPS com o MDIC?
+                      </span>
+                      <div className="h-9 w-36 shrink-0 p-1 rounded-lg bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 glass-chat-tab-bar grid grid-cols-2 gap-1">
+                        <button
+                          type="button"
+                          onClick={() => updateCurrentService({ export_mdic_share: false })}
+                          className={`rounded-md text-xs font-semibold transition-all cursor-pointer ${
+                            !currentService.export_mdic_share
+                              ? 'bg-white dark:bg-slate-900 text-slate-800 dark:text-white shadow-sm glass-chat-tab-active'
+                              : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                          }`}
+                        >
+                          Não
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updateCurrentService({ export_mdic_share: true })}
+                          className={`rounded-md text-xs font-semibold transition-all cursor-pointer ${
+                            currentService.export_mdic_share
+                              ? 'bg-indigo-600 dark:bg-indigo-500 text-white shadow-sm'
+                              : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                          }`}
+                        >
+                          Sim
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* #3 TOMADOR (1 ou +) */}
+        {activeTab === 'tomador' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <div className="lg:col-span-4 space-y-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 glass-card-inset">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                  Tomadores ({form.recipients.length})
+                </span>
+                <Button size="sm" variant="secondary" icon={<Plus size={13} />} onClick={handleAddRecipient}>
+                  Adicionar
+                </Button>
+              </div>
+              {form.recipients.length === 0 ? (
+                <div className="p-4 text-center rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-xs text-slate-500 dark:text-slate-400">
+                  Nenhum tomador vinculado ainda. Clique em <strong>Adicionar</strong> para vincular tomadores frequentes a este padrão.
+                </div>
+              ) : (
+                <div className="space-y-1.5 max-h-[420px] overflow-y-auto custom-scrollbar pr-1">
+                  {form.recipients.map((rec, idx) => {
+                    const isSelected = idx === selectedRecipientIndex;
+                    const linkedSvc = form.services.find((s) => s.id === rec.linked_service_id);
+                    return (
+                      <div
+                        key={rec.id}
+                        onClick={() => setSelectedRecipientIndex(idx)}
+                        className={`p-2.5 rounded-lg border cursor-pointer transition-all flex items-center justify-between gap-2 ${
+                          isSelected
+                            ? 'bg-indigo-50 dark:bg-indigo-500/15 border-indigo-300 dark:border-indigo-500/40 glass-chat-item-active'
+                            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 glass-chat-item'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate block">
+                            {rec.legal_name || `Novo Tomador ${idx + 1}`}
+                          </span>
+                          <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 block">
+                            {rec.document_number ? formatCpfCnpjDisplay(rec.document_number) : 'Sem documento'}
+                          </span>
+                          {linkedSvc && (
+                            <span className="text-[10px] text-indigo-600 dark:text-indigo-400 truncate block">
+                              {linkedSvc.national_code || 's/ cód.'}
+                              {linkedSvc.service_title ? ` - ${linkedSvc.service_title}` : ''}
+                            </span>
+                          )}
+                        </div>
+                        <Tooltip content="Remover tomador" position="top">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleRemoveRecipient(idx);
+                            }}
+                            className="p-1.5 rounded-md text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </Tooltip>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="lg:col-span-8">
+              {!currentRecipient ? (
+                <div className="h-full min-h-[260px] flex flex-col items-center justify-center p-6 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/30 text-center space-y-3">
+                  <Users size={28} className="text-slate-400" />
+                  <div>
+                    <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                      Vincule Tomadores Frequentes
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mt-1">
+                      Cada tomador cadastrado aqui puxará automaticamente o código de serviço (e suas regras de ISSQN/retenções) ao ser escolhido no Emissor.
+                    </p>
+                  </div>
+                  <Button size="sm" icon={<Plus size={14} />} onClick={handleAddRecipient}>
+                    Cadastrar Primeiro Tomador
+                  </Button>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {/* #1 Tipo Doc., Documento e Buscar CNPJ */}
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+                    <div className="sm:col-span-3">
+                      <Select
+                        label="Tipo Doc."
+                        value={currentRecipient.document_type}
+                        onChange={(e) =>
+                          updateCurrentRecipient({ document_type: e.target.value as NfseRecipient['document_type'] })
+                        }
+                        options={[
+                          { value: 'CNPJ', label: 'CNPJ' },
+                          { value: 'CPF', label: 'CPF' },
+                          { value: 'NIF', label: 'NIF (Exterior)' },
+                        ]}
+                        className="glass-chat-field"
+                      />
+                    </div>
+                    <div className="sm:col-span-6">
+                      <Input
+                        label="CNPJ / CPF / NIF *"
+                        value={
+                          currentRecipient.document_type === 'NIF'
+                            ? currentRecipient.document_number
+                            : formatCpfCnpjDisplay(currentRecipient.document_number)
+                        }
+                        onChange={(e) => updateCurrentRecipient({ document_number: e.target.value })}
+                        placeholder={
+                          currentRecipient.document_type === 'NIF'
+                            ? 'Informe o NIF do exterior'
+                            : currentRecipient.document_type === 'CPF'
+                              ? '000.000.000-00'
+                              : '00.000.000/0001-00'
+                        }
+                        className="glass-chat-field"
+                      />
+                    </div>
+                    <div className="sm:col-span-3">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        className="w-full h-10"
+                        loading={isSearchingRecipientCnpj}
+                        disabled={currentRecipient.document_type !== 'CNPJ'}
+                        onClick={handleSearchRecipientCnpj}
+                        icon={<Search size={14} />}
+                      >
+                        Buscar CNPJ
+                      </Button>
+                    </div>
+                  </div>
+
+                  {/* #2 Razão Social, Inscrição Municipal e Governamental */}
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
+                    <div className="lg:col-span-6">
+                      <Input
+                        label="Razão Social / Nome Completo *"
+                        value={currentRecipient.legal_name}
+                        onChange={(e) => updateCurrentRecipient({ legal_name: e.target.value })}
+                        placeholder="Nome oficial do tomador"
+                        className="glass-chat-field"
+                      />
+                    </div>
+                    <div className="lg:col-span-3">
+                      <Input
+                        label="Inscrição Municipal"
+                        value={currentRecipient.municipal_registration}
+                        onChange={(e) => updateCurrentRecipient({ municipal_registration: e.target.value })}
+                        placeholder="Opcional"
+                        className="glass-chat-field"
+                      />
+                    </div>
+                    <div className="lg:col-span-3">
+                      <div className="h-10 flex items-center justify-between px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 glass-chat-item">
+                        <span className="text-xs font-medium text-slate-700 dark:text-slate-200 truncate pr-2">
+                          Governamental
+                        </span>
+                        <Toggle
+                          checked={currentRecipient.is_governmental}
+                          onChange={(checked) => updateCurrentRecipient({ is_governmental: checked })}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* #3 Serviço Vinculado, Exportação Serviços e Uso e Consumo */}
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
+                    <div className="lg:col-span-6">
+                      <Select
+                        label="Serviço Vinculado"
+                        value={currentRecipient.linked_service_id || ''}
+                        onChange={(e) => handleSelectRecipientService(e.target.value)}
+                        options={[
+                          { value: '', label: 'Nenhum vínculo fixo (escolher na emissão)' },
+                          ...form.services.map((s) => ({
+                            value: s.id,
+                            label: `${s.national_code || 'Sem cód.'}${s.service_title ? ` - ${s.service_title}` : ''}`,
+                          })),
+                        ]}
+                        className="glass-chat-field"
+                      />
+                    </div>
+                    <div className="lg:col-span-3">
+                      <div className="h-10 flex items-center justify-between px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 glass-chat-item">
+                        <span className="text-xs font-medium text-slate-700 dark:text-slate-200 truncate pr-2">
+                          Exportação Serviços
+                        </span>
+                        <Toggle
+                          checked={currentRecipient.is_service_export}
+                          onChange={(checked) => updateCurrentRecipient({ is_service_export: checked })}
+                        />
+                      </div>
+                    </div>
+                    <div className="lg:col-span-3">
+                      <div className="h-10 flex items-center justify-between px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 glass-chat-item">
+                        <span className="text-xs font-medium text-slate-700 dark:text-slate-200 truncate pr-2">
+                          Uso e Consumo
+                        </span>
+                        <Toggle
+                          checked={currentRecipient.is_use_consumption}
+                          onChange={(checked) => updateCurrentRecipient({ is_use_consumption: checked })}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* #4 Campos de Endereço */}
+                  {currentRecipient.document_type === 'NIF' ? (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                        <div className="sm:col-span-3">
+                          <Input
+                            label="Código de Endereçamento Postal"
+                            value={currentRecipient.foreign_postal_code}
+                            onChange={(e) => updateCurrentRecipient({ foreign_postal_code: e.target.value })}
+                            placeholder="Ex.: 10001 / SW1A 1AA"
+                            className="glass-chat-field"
+                          />
+                        </div>
+                        <div className="sm:col-span-6">
+                          <Input
+                            label="Logradouro"
+                            value={currentRecipient.street}
+                            onChange={(e) => updateCurrentRecipient({ street: e.target.value })}
+                            placeholder="Rua / Street / Avenue"
+                            className="glass-chat-field"
+                          />
+                        </div>
+                        <div className="sm:col-span-3">
+                          <Input
+                            label="Número"
+                            value={currentRecipient.street_number}
+                            onChange={(e) => updateCurrentRecipient({ street_number: e.target.value })}
+                            placeholder="S/N"
+                            className="glass-chat-field"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                        <div className="sm:col-span-3">
+                          <Input
+                            label="Bairro"
+                            value={currentRecipient.neighborhood}
+                            onChange={(e) => updateCurrentRecipient({ neighborhood: e.target.value })}
+                            className="glass-chat-field"
+                          />
+                        </div>
+                        <div className="sm:col-span-3">
+                          <Input
+                            label="Cidade"
+                            value={currentRecipient.city}
+                            onChange={(e) => updateCurrentRecipient({ city: e.target.value })}
+                            className="glass-chat-field"
+                          />
+                        </div>
+                        <div className="sm:col-span-3">
+                          <Input
+                            label="Estado, província ou região"
+                            value={currentRecipient.foreign_state_province}
+                            onChange={(e) => updateCurrentRecipient({ foreign_state_province: e.target.value })}
+                            placeholder="Ex.: California / Lisboa"
+                            className="glass-chat-field"
+                          />
+                        </div>
+                        <div className="sm:col-span-3">
+                          <Input
+                            label="País"
+                            value={currentRecipient.foreign_country}
+                            onChange={(e) => updateCurrentRecipient({ foreign_country: e.target.value })}
+                            placeholder="Ex.: Estados Unidos"
+                            className="glass-chat-field"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                        <div className="sm:col-span-3">
+                          <Input
+                            label="CEP"
+                            value={formatCepDisplay(currentRecipient.zip_code)}
+                            onChange={(e) => updateCurrentRecipient({ zip_code: e.target.value })}
+                            placeholder="00000-000"
+                            className="glass-chat-field"
+                          />
+                        </div>
+                        <div className="sm:col-span-6">
+                          <Input
+                            label="Logradouro"
+                            value={currentRecipient.street}
+                            onChange={(e) => updateCurrentRecipient({ street: e.target.value })}
+                            placeholder="Rua / Avenida"
+                            className="glass-chat-field"
+                          />
+                        </div>
+                        <div className="sm:col-span-3">
+                          <Input
+                            label="Número"
+                            value={currentRecipient.street_number}
+                            onChange={(e) => updateCurrentRecipient({ street_number: e.target.value })}
+                            placeholder="S/N"
+                            className="glass-chat-field"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                        <div className="sm:col-span-3">
+                          <Input
+                            label="Bairro"
+                            value={currentRecipient.neighborhood}
+                            onChange={(e) => updateCurrentRecipient({ neighborhood: e.target.value })}
+                            className="glass-chat-field"
+                          />
+                        </div>
+                        <div className="sm:col-span-4">
+                          <Input
+                            label="Cidade"
+                            value={currentRecipient.city}
+                            onChange={(e) => updateCurrentRecipient({ city: e.target.value })}
+                            className="glass-chat-field"
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <Input
+                            label="UF"
+                            value={currentRecipient.state}
+                            onChange={(e) => updateCurrentRecipient({ state: e.target.value.toUpperCase().slice(0, 2) })}
+                            className="glass-chat-field"
+                          />
+                        </div>
+                        <div className="sm:col-span-3">
+                          <Input
+                            label="Código IBGE"
+                            value={currentRecipient.ibge_code}
+                            onChange={(e) => updateCurrentRecipient({ ibge_code: e.target.value.replace(/\D/g, '').slice(0, 7) })}
+                            className="glass-chat-field"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* #5 Contato: E-mail, Telefone e Enviar E-mail Auto */}
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
+                    <div className="lg:col-span-5">
+                      <Input
+                        label="E-mail"
+                        type="email"
+                        value={currentRecipient.email}
+                        onChange={(e) => updateCurrentRecipient({ email: e.target.value })}
+                        placeholder="financeiro@tomador.com.br"
+                        className="glass-chat-field"
+                      />
+                    </div>
+                    <div className="lg:col-span-4">
+                      <Input
+                        label="Telefone"
+                        value={currentRecipient.phone}
+                        onChange={(e) => updateCurrentRecipient({ phone: e.target.value })}
+                        placeholder="(11) 99999-9999"
+                        className="glass-chat-field"
+                      />
+                    </div>
+                    <div className="lg:col-span-3">
+                      <div className="h-10 flex items-center justify-between px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 glass-chat-item">
+                        <span className="text-xs font-medium text-slate-700 dark:text-slate-200 truncate pr-2">
+                          Enviar E-mail Auto
+                        </span>
+                        <Toggle
+                          checked={currentRecipient.auto_send_email}
+                          onChange={(checked) => updateCurrentRecipient({ auto_send_email: checked })}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* #6 Tipo de Fornecimento, Valor Mensal Sugerido e Dia Vencimento Padrão */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                    <Select
+                      label="Tipo de Fornecimento"
+                      value={currentRecipient.supply_type}
+                      onChange={(e) => updateCurrentRecipient({ supply_type: e.target.value })}
+                      options={SUPPLY_TYPE_OPTIONS}
+                      className="glass-chat-field"
+                    />
+                    <NfseNumericInput
+                      label="Valor Mensal Sugerido (R$)"
+                      nullable
+                      prefix="R$"
+                      value={currentRecipient.default_amount}
+                      onChange={(val) => updateCurrentRecipient({ default_amount: val })}
+                      placeholder="1.500,00"
+                      className="glass-chat-field"
+                    />
+                    <Input
+                      label="Dia Vencimento Padrão"
+                      type="number"
+                      min={1}
+                      max={31}
+                      value={currentRecipient.default_due_day ?? ''}
+                      onChange={(e) =>
+                        updateCurrentRecipient({
+                          default_due_day: e.target.value === '' ? null : Math.min(31, Math.max(1, Number(e.target.value))),
+                        })
+                      }
+                      placeholder="Ex.: 10"
+                      className="glass-chat-field"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* #4 CREDENCIAIS */}
+        {activeTab === 'credenciais' && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {[
+                {
+                  id: 'contador_procuracao' as const,
+                  title: 'Certificado do Contador (Procuração)',
+                  desc: 'Assina e transmite via procuração eletrônica concedida ao escritório contábil.',
+                  icon: <CopyCheck size={18} />,
+                },
+                {
+                  id: 'certificado_cliente' as const,
+                  title: 'Certificado Digital A1 do Cliente',
+                  desc: 'Valida o CNPJ interno do .pfx/.p12 garantindo correspondência exata com o Prestador.',
+                  icon: <FileKey2 size={18} />,
+                },
+                {
+                  id: 'portal_nacional' as const,
+                  title: 'Login Portal NFS-e Nacional',
+                  desc: 'Acesso configurado com usuário e senha do Portal Emissor Nacional.',
+                  icon: <KeyRound size={18} />,
+                },
+              ].map((option) => {
+                const isSelected = form.credential_mode === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    onClick={() => setForm((p) => ({ ...p, credential_mode: option.id }))}
+                    className={`text-left p-4 rounded-xl border transition-all cursor-pointer ${
+                      isSelected
+                        ? 'bg-indigo-50 dark:bg-indigo-500/15 border-indigo-400 dark:border-indigo-500/50 glass-chat-item-active'
+                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60 glass-chat-item'
+                    }`}
+                  >
+                    <div className={`mb-2 ${isSelected ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-500'}`}>
+                      {option.icon}
+                    </div>
+                    <p className="text-xs font-bold text-slate-800 dark:text-slate-100">{option.title}</p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">{option.desc}</p>
+                  </button>
+                );
+              })}
+            </div>
+
+            {form.credential_mode === 'contador_procuracao' && (
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3">
+                <div className="flex items-start gap-3">
+                  <ShieldCheck size={18} className="text-emerald-500 shrink-0 mt-0.5" />
+                  <div className="text-xs text-slate-600 dark:text-slate-300 space-y-1">
+                    <p className="font-bold text-slate-800 dark:text-slate-100">
+                      Procuração Eletrônica da Contabilidade
+                    </p>
+                    <p>
+                      A transmissão usará o certificado A1 do escritório autenticado para este CNPJ específico. Nenhuma chamada de transmissão aceitará substituição de CNPJ no frontend.
+                    </p>
+                  </div>
+                </div>
+                <div className="max-w-xs">
+                  <Input
+                    label="Validade da Procuração (Opcional)"
+                    type="date"
+                    value={form.procuracao_valid_until}
+                    onChange={(e) => setForm((p) => ({ ...p, procuracao_valid_until: e.target.value }))}
+                    className="glass-chat-field"
+                  />
+                </div>
+              </div>
+            )}
+
+            {form.credential_mode === 'certificado_cliente' && (
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+                  <div>
+                    <label className="text-xs font-medium text-slate-500 dark:text-slate-400 block mb-1.5">
+                      Arquivo Certificado A1 (.pfx / .p12)
+                    </label>
+                    <input
+                      ref={certInputRef}
+                      type="file"
+                      accept=".pfx,.p12"
+                      className="hidden"
+                      onChange={(e) => setCertFile(e.target.files?.[0] || null)}
+                    />
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      className="w-full justify-start truncate"
+                      onClick={() => certInputRef.current?.click()}
+                      icon={<FileKey2 size={14} />}
+                    >
+                      {certFile ? certFile.name : 'Selecionar .pfx / .p12'}
+                    </Button>
+                  </div>
+                  <Input
+                    label="Senha do Certificado (não exposta após validar)"
+                    type="password"
+                    value={certPassword}
+                    onChange={(e) => setCertPassword(e.target.value)}
+                    placeholder="••••••"
+                    className="glass-chat-field"
+                  />
+                  <Button
+                    type="button"
+                    onClick={handleValidateClientCertificate}
+                    loading={isValidatingCert}
+                    icon={<ShieldCheck size={15} />}
+                  >
+                    Validar CNPJ e Validade
+                  </Button>
+                </div>
+
+                {form.cert_subject && (
+                  <div
+                    className={`p-3 rounded-lg border text-xs flex items-center justify-between gap-3 ${
+                      form.credential_verified
+                        ? 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/30 text-emerald-800 dark:text-emerald-200'
+                        : 'bg-rose-50 dark:bg-rose-500/10 border-rose-200 dark:border-rose-500/30 text-rose-800 dark:text-rose-200'
+                    }`}
+                  >
+                    <div>
+                      <p className="font-bold">Titular: {form.cert_subject}</p>
+                      <p className="text-[11px] opacity-85">
+                        Documento no certificado: {formatCpfCnpjDisplay(form.cert_cnpj)} • Validade:{' '}
+                        {form.cert_valid_until ? new Date(form.cert_valid_until).toLocaleDateString('pt-BR') : '-'}
+                      </p>
+                    </div>
+                    {form.credential_verified ? <CheckCircle2 size={18} /> : <AlertTriangle size={18} />}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {form.credential_mode === 'portal_nacional' && (
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <Input
+                    label="Usuário / CNPJ / CPF de Acesso ao Portal Nacional"
+                    value={form.portal_username}
+                    onChange={(e) => setForm((p) => ({ ...p, portal_username: e.target.value }))}
+                    placeholder="Ex.: 00000000000191"
+                    className="glass-chat-field"
+                  />
+                  <Input
+                    label="Senha do Portal Nacional"
+                    type="password"
+                    value={portalPassword}
+                    onChange={(e) => setPortalPassword(e.target.value)}
+                    placeholder={form.has_secret_configured ? '•••••••• (já configurada)' : 'Digite a senha'}
+                    className="glass-chat-field"
+                  />
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                  <Lock size={12} className="text-indigo-500 shrink-0" />
+                  Por segurança, senhas nunca são retornadas em consultas do frontend; quando integrarmos o cofre Edge Function, ela será cifrada no servidor.
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </Modal>
+  );
+};

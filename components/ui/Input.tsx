@@ -343,7 +343,7 @@ export const Select: React.FC<SelectProps> = ({
     <div
       id="custom-select-portal"
       style={dropdownStyle}
-      className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-2xl animate-in fade-in zoom-in-95 duration-100 overflow-hidden"
+      className="bg-white dark:bg-slate-900 glass-surface border border-slate-200 dark:border-slate-700 rounded-xl shadow-2xl animate-in fade-in zoom-in-95 duration-100 overflow-hidden"
     >
       <div className="max-h-60 overflow-y-auto py-1 custom-scrollbar">
         {options.map((opt, index) => {
@@ -354,8 +354,8 @@ export const Select: React.FC<SelectProps> = ({
               type="button"
               onClick={() => triggerChange(opt.value)}
               className={`w-full flex items-center justify-between text-left px-3.5 py-2 text-xs sm:text-sm transition-colors cursor-pointer ${isSelected
-                  ? 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 font-semibold'
-                  : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
+                ? 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 font-semibold'
+                : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
                 }`}
             >
               <span className="truncate pr-2">{opt.label}</span>
@@ -437,6 +437,7 @@ interface SearchableSelectProps {
   placeholder?: string;
   error?: string;
   className?: string;
+  triggerClassName?: string;
   disabled?: boolean;
   clearable?: boolean;
 }
@@ -450,6 +451,7 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
   error,
   tooltip,
   className = '',
+  triggerClassName = '',
   disabled,
   clearable = true
 }) => {
@@ -541,15 +543,15 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
     <div
       id="searchable-select-portal"
       style={dropdownStyle}
-      className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-2xl animate-in fade-in zoom-in-95 duration-100 overflow-hidden"
+      className="bg-white dark:bg-slate-900 glass-surface border border-slate-200 dark:border-slate-700 rounded-xl shadow-2xl animate-in fade-in zoom-in-95 duration-100 overflow-hidden"
     >
       {/* Campo de busca — ESTÁTICO, fora do scroll */}
-      <div className="p-2 border-b border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900">
+      <div className="p-2 border-b border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900 glass-card-inset">
         <div className="relative">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
           <input
             type="text"
-            className="w-full h-8 pl-9 pr-3 text-sm bg-slate-50 dark:bg-slate-800 border-none rounded-md focus:ring-1 focus:ring-indigo-500 outline-none text-slate-900 dark:text-slate-100 placeholder:text-slate-500"
+            className="w-full h-8 pl-9 pr-3 text-sm bg-slate-50 dark:bg-slate-800 glass-chat-field border-none rounded-md focus:ring-1 focus:ring-indigo-500 outline-none text-slate-900 dark:text-slate-100 placeholder:text-slate-500"
             placeholder="Buscar..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -613,7 +615,7 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
         </div>
       )}
       {disabled ? (
-        <div className="relative group flex items-center min-h-[40px] px-3 py-2 bg-slate-50/50 dark:bg-slate-800/30 rounded-lg border border-slate-100 dark:border-slate-800/50">
+        <div className={`relative group flex items-center min-h-[40px] px-3 py-2 bg-slate-50/50 dark:bg-slate-800/30 rounded-lg border border-slate-100 dark:border-slate-800/50 ${triggerClassName}`}>
           <span className="text-sm font-medium text-slate-900 dark:text-slate-100 break-all">
             {displayValue}
           </span>
@@ -640,6 +642,7 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
             className={`w-full h-10 rounded-lg border bg-white dark:bg-slate-900 px-3 py-2 text-sm text-left flex items-center justify-between transition-all
               ${error ? 'border-red-500' : 'border-slate-200 dark:border-slate-700'}
               ${isOpen ? 'ring-2 ring-indigo-500 border-transparent' : ''}
+              ${triggerClassName}
             `}
           >
             <span className={selectedOption ? 'text-slate-900 dark:text-slate-100 truncate pr-2' : 'text-slate-400'}>
@@ -829,8 +832,8 @@ export const GroupedSelect: React.FC<GroupedSelectProps> = ({
             setIsOpen(false);
           }}
           className={`w-full text-left px-4 py-2 text-xs font-semibold uppercase tracking-wider transition-colors border-b border-slate-100 dark:border-slate-800 ${!value
-              ? 'bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 font-bold'
-              : 'text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50'
+            ? 'bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 font-bold'
+            : 'text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50'
             }`}
         >
           {placeholder ? `Sem filtro / ${placeholder}` : 'Todos (Sem filtro)'}
@@ -850,8 +853,8 @@ export const GroupedSelect: React.FC<GroupedSelectProps> = ({
                   setIsOpen(false);
                 }}
                 className={`w-full text-left px-4 py-2 text-sm transition-colors ${opt.value.toString() === value.toString()
-                    ? 'bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 font-medium'
-                    : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                  ? 'bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 font-medium'
+                  : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/50'
                   }`}
               >
                 {opt.label}
