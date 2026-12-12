@@ -1,6 +1,7 @@
 import { supabase } from '../../utils/supabaseClient';
 import { Client } from '../../types';
 import {
+  NfseCertificateRecord,
   NfseInvoice,
   NfsePattern,
   NfseRecipient,
@@ -93,6 +94,8 @@ export async function fetchNfsePatterns(orgId: string): Promise<NfsePattern[]> {
       iss_rate: Number(s.iss_rate) || 0,
       approx_tax_rate: Number(s.approx_tax_rate) || 0,
       iss_exigibility_note: s.iss_exigibility_note || '',
+      iss_immunity_type: s.iss_immunity_type || '',
+      additional_info: s.additional_info || '',
       irrf_base_percent: Number(s.irrf_base_percent ?? 100),
       irrf_rate: Number(s.irrf_rate) || 0,
       inss_base_percent: Number(s.inss_base_percent ?? 100),
@@ -101,8 +104,15 @@ export async function fetchNfsePatterns(orgId: string): Promise<NfsePattern[]> {
       inss_rate: Number(s.inss_rate) || 0,
       csrf_base_percent: Number(s.csrf_base_percent ?? 100),
       csrf_rate: Number(s.csrf_rate) || 0,
+      pis_cofins_cst: s.pis_cofins_cst || '00',
+      pis_rate: Number(s.pis_rate) || 0,
+      cofins_rate: Number(s.cofins_rate) || 0,
+      csll_rate: Number(s.csll_rate) || 0,
       pis_cofins_csll_type: s.pis_cofins_csll_type || '0',
       deduct_federal_from_net: s.deduct_federal_from_net !== false,
+      retain_federal_for_pf: Boolean(s.retain_federal_for_pf),
+      retain_irrf_below_10: Boolean(s.retain_irrf_below_10),
+      retain_csrf_below_10: Boolean(s.retain_csrf_below_10),
       export_mode: s.export_mode || '',
       export_party_link: s.export_party_link || '',
       export_currency_code: s.export_currency_code || '',
@@ -143,6 +153,8 @@ export async function fetchNfsePatterns(orgId: string): Promise<NfsePattern[]> {
       foreign_postal_code: r.foreign_postal_code || '',
       foreign_state_province: r.foreign_state_province || '',
       foreign_country: r.foreign_country || '',
+      foreign_country_code: r.foreign_country_code || '',
+      no_nif_reason: r.no_nif_reason || '',
       municipal_registration: r.municipal_registration || '',
       is_service_export: Boolean(r.is_service_export),
       is_governmental: Boolean(r.is_governmental),
@@ -169,11 +181,17 @@ export async function fetchNfsePatterns(orgId: string): Promise<NfsePattern[]> {
     emitter_municipal_registration: row.emitter_municipal_registration || '',
     emitter_tax_regime: row.emitter_tax_regime || '',
     simples_optant: row.simples_optant || 'nao_optante',
-    simples_apuration_regime: row.simples_apuration_regime || 'sn',
+    simples_apuration_regime:
+      row.simples_apuration_regime === '2' || row.simples_apuration_regime === '3'
+        ? row.simples_apuration_regime
+        : row.simples_apuration_regime === 'normal'
+          ? '3'
+          : '1',
     special_tax_regime: row.special_tax_regime || '0',
     dps_series: row.dps_series || '1',
     dps_next_number: Number(row.dps_next_number) || 1,
     environment: row.environment || 'homologacao',
+    transmission_provider: row.transmission_provider === 'integrador' ? 'integrador' : 'sefin_nacional',
     credential_mode: row.credential_mode || 'contador_procuracao',
     cert_subject: row.cert_subject || '',
     cert_cnpj: row.cert_cnpj || '',
@@ -235,6 +253,7 @@ export async function saveNfsePattern(params: {
     dps_series: pattern.dps_series.trim() || '1',
     dps_next_number: Math.max(1, Number(pattern.dps_next_number) || 1),
     environment: pattern.environment,
+    transmission_provider: pattern.transmission_provider || 'sefin_nacional',
     credential_mode: pattern.credential_mode,
     cert_subject: pattern.cert_subject || null,
     cert_cnpj: pattern.cert_cnpj ? normalizeDocumentDigits(pattern.cert_cnpj) : null,
@@ -283,6 +302,8 @@ export async function saveNfsePattern(params: {
     iss_rate: Number(svc.iss_rate) || 0,
     approx_tax_rate: Number(svc.approx_tax_rate) || 0,
     iss_exigibility_note: svc.iss_exigibility_note.trim() || null,
+    iss_immunity_type: svc.iss_immunity_type?.trim() || null,
+    additional_info: svc.additional_info?.trim() || null,
     irrf_base_percent: 100,
     irrf_rate: Number(svc.irrf_rate) || 0,
     inss_base_percent: Number(svc.inss_base_percent ?? 100),
@@ -291,8 +312,15 @@ export async function saveNfsePattern(params: {
     inss_rate: Number(svc.inss_rate) || 0,
     csrf_base_percent: 100,
     csrf_rate: Number(svc.csrf_rate) || 0,
+    pis_cofins_cst: svc.pis_cofins_cst || '00',
+    pis_rate: Number(svc.pis_rate) || 0,
+    cofins_rate: Number(svc.cofins_rate) || 0,
+    csll_rate: Number(svc.csll_rate) || 0,
     pis_cofins_csll_type: svc.pis_cofins_csll_type || '0',
     deduct_federal_from_net: svc.deduct_federal_from_net !== false,
+    retain_federal_for_pf: Boolean(svc.retain_federal_for_pf),
+    retain_irrf_below_10: Boolean(svc.retain_irrf_below_10),
+    retain_csrf_below_10: Boolean(svc.retain_csrf_below_10),
     export_mode: svc.export_mode?.trim() || null,
     export_party_link: svc.export_party_link?.trim() || null,
     export_currency_code: svc.export_currency_code?.trim() || null,
@@ -361,6 +389,8 @@ export async function saveNfsePattern(params: {
     foreign_postal_code: rec.foreign_postal_code.trim() || null,
     foreign_state_province: rec.foreign_state_province.trim() || null,
     foreign_country: rec.foreign_country.trim() || null,
+    foreign_country_code: rec.foreign_country_code?.trim().toUpperCase().slice(0, 2) || null,
+    no_nif_reason: rec.no_nif_reason?.trim() || null,
     municipal_registration: rec.municipal_registration.trim() || null,
     is_service_export: Boolean(rec.is_service_export),
     is_governmental: Boolean(rec.is_governmental),
@@ -440,9 +470,11 @@ export async function fetchNfseInvoices(orgId: string): Promise<NfseInvoice[]> {
     nbs_code: row.nbs_code || '',
     dps_series: row.dps_series || '1',
     dps_number: row.dps_number ?? null,
+    dps_id: row.dps_id || null,
     nfse_number: row.nfse_number || null,
     access_key: row.access_key || null,
     environment: row.environment || 'homologacao',
+    transmission_provider: row.transmission_provider === 'integrador' ? 'integrador' : 'sefin_nacional',
     status: row.status || 'rascunho',
     competence: row.competence,
     issue_date: row.issue_date,
@@ -456,15 +488,27 @@ export async function fetchNfseInvoices(orgId: string): Promise<NfseInvoice[]> {
     iss_amount: Number(row.iss_amount) || 0,
     iss_retained: Boolean(row.iss_retained),
     approx_tax_amount: Number(row.approx_tax_amount) || 0,
+    irrf_base: Number(row.irrf_base) || 0,
     irrf_amount: Number(row.irrf_amount) || 0,
+    inss_base: Number(row.inss_base) || 0,
     inss_amount: Number(row.inss_amount) || 0,
+    csrf_base: Number(row.csrf_base) || 0,
     csrf_amount: Number(row.csrf_amount) || 0,
     pis_cofins_csll_type: row.pis_cofins_csll_type || '0',
     net_amount: Number(row.net_amount) || 0,
     payload_snapshot: row.payload_snapshot || {},
     error_message: row.error_message || null,
+    protocol_number: row.protocol_number || null,
+    authorized_at: row.authorized_at || null,
+    xml_dps_path: row.xml_dps_path || null,
+    xml_nfse_path: row.xml_nfse_path || null,
+    danfse_pdf_path: row.danfse_pdf_path || null,
+    cancellation_code: row.cancellation_code || null,
     cancellation_reason: row.cancellation_reason || null,
+    cancellation_protocol: row.cancellation_protocol || null,
+    cancellation_xml_path: row.cancellation_xml_path || null,
     cancelled_at: row.cancelled_at || null,
+    sefin_response_raw: row.sefin_response_raw || null,
     created_at: row.created_at,
   }));
 }
@@ -514,9 +558,11 @@ function buildInvoiceWritePayload(params: {
       nbs_code: invoice.nbs_code,
       dps_series: pattern.dps_series || '1',
       dps_number: nextDps,
+      dps_id: invoice.dps_id || null,
       nfse_number: isSimulatedIssued ? String(nextDps).padStart(6, '0') : null,
       access_key: invoice.access_key,
       environment: pattern.environment,
+      transmission_provider: pattern.transmission_provider || 'sefin_nacional',
       status: invoice.status,
       competence: invoice.competence,
       issue_date: invoice.issue_date,
@@ -530,8 +576,11 @@ function buildInvoiceWritePayload(params: {
       iss_amount: invoice.iss_amount,
       iss_retained: invoice.iss_retained,
       approx_tax_amount: invoice.approx_tax_amount,
+      irrf_base: invoice.irrf_base,
       irrf_amount: invoice.irrf_amount,
+      inss_base: invoice.inss_base,
       inss_amount: invoice.inss_amount,
+      csrf_base: invoice.csrf_base,
       csrf_amount: invoice.csrf_amount,
       pis_cofins_csll_type: invoice.pis_cofins_csll_type,
       net_amount: invoice.net_amount,
@@ -622,11 +671,13 @@ export async function cancelNfseInvoiceRecord(params: {
   orgId: string;
   invoiceId: string;
   reason: string;
+  cancellationCode?: string;
 }): Promise<void> {
   const { error } = await db
     .from('nfse_invoices')
     .update({
       status: 'cancelada',
+      cancellation_code: params.cancellationCode || '1',
       cancellation_reason: params.reason.trim(),
       cancelled_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
@@ -635,4 +686,234 @@ export async function cancelNfseInvoiceRecord(params: {
     .eq('org_id', params.orgId);
 
   if (error) throw error;
+}
+
+export async function fetchOfficeNfseCertificate(orgId: string): Promise<NfseCertificateRecord | null> {
+  const { data, error } = await db
+    .from('nfse_certificates')
+    .select(
+      'id, org_id, owner_type, client_id, holder_name, holder_cnpj, issuer_name, serial_number, valid_from, valid_until, pfx_storage_path, pfx_file_name, password_encrypted, is_active, updated_at'
+    )
+    .eq('org_id', orgId)
+    .eq('owner_type', 'escritorio')
+    .eq('is_active', true)
+    .maybeSingle();
+
+  if (error) throw error;
+  if (!data) return null;
+
+  return {
+    id: data.id,
+    org_id: data.org_id,
+    owner_type: 'escritorio',
+    client_id: null,
+    holder_name: data.holder_name || '',
+    holder_cnpj: data.holder_cnpj || '',
+    issuer_name: data.issuer_name || null,
+    serial_number: data.serial_number || null,
+    valid_from: data.valid_from || null,
+    valid_until: data.valid_until || null,
+    pfx_storage_path: data.pfx_storage_path || null,
+    pfx_file_name: data.pfx_file_name || null,
+    has_password_configured: Boolean(data.password_encrypted),
+    is_active: Boolean(data.is_active),
+    updated_at: data.updated_at,
+  };
+}
+
+export async function upsertOfficeNfseCertificate(params: {
+  orgId: string;
+  userId: string;
+  holderName: string;
+  holderCnpj: string;
+  issuerName?: string | null;
+  serialNumber?: string | null;
+  validFrom?: string | null;
+  validUntil?: string | null;
+  pfxFile?: File | null;
+  pfxFileName?: string | null;
+  certPem?: string;
+  certChainPem?: string;
+  pkcs8KeyPem?: string;
+  password?: string;
+}): Promise<NfseCertificateRecord> {
+  const existing = await fetchOfficeNfseCertificate(params.orgId);
+
+  let storagePath = existing?.pfx_storage_path || null;
+  if (params.certPem && params.pkcs8KeyPem) {
+    storagePath = `${params.orgId}/certificates/office/${Date.now()}_a1_bundle.bin`;
+    const bundleBlob = new Blob(
+      [
+        JSON.stringify({
+          certPem: params.certPem,
+          certChainPem: params.certChainPem || params.certPem,
+          pkcs8KeyPem: params.pkcs8KeyPem,
+        }),
+      ],
+      { type: 'application/octet-stream' }
+    );
+    const { error: uploadErr } = await supabase.storage
+      .from('nfse-files')
+      .upload(storagePath, bundleBlob, {
+        contentType: 'application/octet-stream',
+        upsert: true,
+      });
+    if (uploadErr) {
+      throw new Error(`Falha ao enviar o certificado A1 para o Storage privado: ${uploadErr.message}`);
+    }
+    if (existing?.pfx_storage_path && existing.pfx_storage_path !== storagePath) {
+      await supabase.storage.from('nfse-files').remove([existing.pfx_storage_path]);
+    }
+  } else if (params.pfxFile) {
+    const safeName = params.pfxFile.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+    storagePath = `${params.orgId}/certificates/office/${Date.now()}_${safeName}`;
+    const { error: uploadErr } = await supabase.storage
+      .from('nfse-files')
+      .upload(storagePath, params.pfxFile, {
+        contentType: params.pfxFile.type || 'application/x-pkcs12',
+        upsert: true,
+      });
+    if (uploadErr) {
+      throw new Error(`Falha ao enviar o arquivo .pfx para o Storage privado: ${uploadErr.message}`);
+    }
+  }
+
+  const payload: Record<string, any> = {
+    org_id: params.orgId,
+    owner_type: 'escritorio',
+    client_id: null,
+    holder_name: params.holderName.trim(),
+    holder_cnpj: normalizeDocumentDigits(params.holderCnpj),
+    issuer_name: params.issuerName || null,
+    serial_number: params.serialNumber || null,
+    valid_from: params.validFrom || null,
+    valid_until: params.validUntil || null,
+    pfx_storage_path: storagePath,
+    pfx_file_name: params.pfxFileName ?? params.pfxFile?.name ?? existing?.pfx_file_name ?? null,
+    is_active: true,
+    uploaded_by: params.userId,
+    updated_at: new Date().toISOString(),
+  };
+
+  if (params.password && params.password.trim()) {
+    payload.password_encrypted = params.password.trim();
+  }
+
+  if (existing?.id) {
+    const { error } = await db
+      .from('nfse_certificates')
+      .update(payload)
+      .eq('id', existing.id)
+      .eq('org_id', params.orgId);
+    if (error) throw error;
+  } else {
+    const { error } = await db.from('nfse_certificates').insert(payload);
+    if (error) throw error;
+  }
+
+  const saved = await fetchOfficeNfseCertificate(params.orgId);
+  if (!saved) throw new Error('Certificado salvo, mas não foi possível recarregar os dados.');
+  return saved;
+}
+
+export async function deleteOfficeNfseCertificate(orgId: string): Promise<void> {
+  const existing = await fetchOfficeNfseCertificate(orgId);
+  if (existing?.pfx_storage_path) {
+    await supabase.storage.from('nfse-files').remove([existing.pfx_storage_path]);
+  }
+  const { error } = await db
+    .from('nfse_certificates')
+    .delete()
+    .eq('org_id', orgId)
+    .eq('owner_type', 'escritorio');
+  if (error) throw error;
+}
+
+export interface SefinTransmissionResult {
+  ok: boolean;
+  status: 'autorizada' | 'rejeitada' | 'processando' | 'cancelada';
+  nfse_number?: string | null;
+  access_key?: string | null;
+  dps_id?: string | null;
+  protocol_number?: string | null;
+  xml_nfse_path?: string | null;
+  danfse_pdf_path?: string | null;
+  error?: string;
+  raw?: any;
+}
+
+async function extractFunctionInvokeError(error: any, fallback: string): Promise<string> {
+  try {
+    if (error?.context && typeof error.context.json === 'function') {
+      const body = await error.context.json();
+      if (body?.error) return String(body.error);
+      if (body?.message) return String(body.message);
+    } else if (error?.context && typeof error.context.text === 'function') {
+      const txt = await error.context.text();
+      if (txt) return txt;
+    }
+  } catch {
+    // fallback silencioso
+  }
+  return error?.message || fallback;
+}
+
+export async function transmitNfseToSefin(params: {
+  invoiceId: string;
+  orgId: string;
+}): Promise<SefinTransmissionResult> {
+  const { data, error } = await supabase.functions.invoke('nfse-sefin', {
+    body: {
+      action: 'emit',
+      invoice_id: params.invoiceId,
+      org_id: params.orgId,
+    },
+  });
+
+  if (error) {
+    const detailedMessage = await extractFunctionInvokeError(
+      error,
+      'Falha ao chamar a Edge Function nfse-sefin.'
+    );
+    throw new Error(detailedMessage);
+  }
+
+  return data as SefinTransmissionResult;
+}
+
+export async function cancelNfseOnSefin(params: {
+  invoiceId: string;
+  orgId: string;
+  cancellationCode: string;
+  reason: string;
+}): Promise<SefinTransmissionResult> {
+  const { data, error } = await supabase.functions.invoke('nfse-sefin', {
+    body: {
+      action: 'cancel',
+      invoice_id: params.invoiceId,
+      org_id: params.orgId,
+      cancellation_code: params.cancellationCode,
+      reason: params.reason,
+    },
+  });
+
+  if (error) {
+    const detailedMessage = await extractFunctionInvokeError(
+      error,
+      'Falha ao enviar cancelamento para a Edge Function nfse-sefin.'
+    );
+    throw new Error(detailedMessage);
+  }
+
+  return data as SefinTransmissionResult;
+}
+
+export async function getNfseFileSignedUrl(storagePath: string): Promise<string> {
+  const { data, error } = await supabase.storage
+    .from('nfse-files')
+    .createSignedUrl(storagePath, 120);
+  if (error || !data?.signedUrl) {
+    throw new Error(error?.message || 'Não foi possível gerar o link seguro do arquivo.');
+  }
+  return data.signedUrl;
 }

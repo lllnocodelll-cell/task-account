@@ -4,12 +4,33 @@ export type NfseEnvironment = 'homologacao' | 'producao';
 export type NfseOperationNature = 'tributavel' | 'imune' | 'exportacao' | 'nao_incidencia';
 export type NfseDeductionMode = 'valor' | 'percentual';
 export type NfseCredentialMode = 'certificado_cliente' | 'contador_procuracao' | 'portal_nacional';
+export type NfseTransmissionProvider = 'sefin_nacional' | 'integrador';
 export type NfseDocumentType = 'CNPJ' | 'CPF' | 'NIF';
 export type NfseInvoiceStatus = 'rascunho' | 'processando' | 'autorizada' | 'rejeitada' | 'cancelada';
+
+export interface NfseCertificateRecord {
+  id: string;
+  org_id: string;
+  owner_type: 'escritorio' | 'cliente';
+  client_id: string | null;
+  holder_name: string;
+  holder_cnpj: string;
+  issuer_name: string | null;
+  serial_number: string | null;
+  valid_from: string | null;
+  valid_until: string | null;
+  pfx_storage_path: string | null;
+  pfx_file_name: string | null;
+  has_password_configured: boolean;
+  is_active: boolean;
+  updated_at?: string;
+}
 
 export interface NfseClientOption extends Client {
   municipal_registration?: string;
   nfse_series?: string;
+  tax_regime_start_date?: string | null;
+  tax_regime_end_date?: string | null;
 }
 
 export type PisCofinsCsllRetentionType = '0' | '3' | '4' | '5' | '6' | '7' | '8' | '9';
@@ -44,6 +65,8 @@ export interface NfseServiceItem {
   iss_rate: number;
   approx_tax_rate: number;
   iss_exigibility_note: string;
+  iss_immunity_type: string;
+  additional_info: string;
   // Sub-aba: Retenção Federal (por código de serviço)
   irrf_base_percent: number;
   irrf_rate: number;
@@ -53,8 +76,15 @@ export interface NfseServiceItem {
   inss_rate: number;
   csrf_base_percent: number;
   csrf_rate: number;
+  pis_cofins_cst: string;
+  pis_rate: number;
+  cofins_rate: number;
+  csll_rate: number;
   pis_cofins_csll_type: PisCofinsCsllRetentionType;
   deduct_federal_from_net: boolean;
+  retain_federal_for_pf: boolean;
+  retain_irrf_below_10: boolean;
+  retain_csrf_below_10: boolean;
   // Sub-aba: Exportação (Comércio Exterior)
   export_mode: string;
   export_party_link: string;
@@ -88,6 +118,8 @@ export interface NfseRecipient {
   foreign_postal_code: string;
   foreign_state_province: string;
   foreign_country: string;
+  foreign_country_code: string;
+  no_nif_reason: string;
   municipal_registration: string;
   is_service_export: boolean;
   is_governmental: boolean;
@@ -114,11 +146,12 @@ export interface NfsePattern {
   emitter_municipal_registration: string;
   emitter_tax_regime: string;
   simples_optant: 'nao_optante' | 'mei' | 'me_epp';
-  simples_apuration_regime: 'sn' | 'normal';
+  simples_apuration_regime: '1' | '2' | '3';
   special_tax_regime: string;
   dps_series: string;
   dps_next_number: number;
   environment: NfseEnvironment;
+  transmission_provider: NfseTransmissionProvider;
 
   // #4 CREDENCIAIS
   credential_mode: NfseCredentialMode;
@@ -155,9 +188,11 @@ export interface NfseInvoice {
   nbs_code: string;
   dps_series: string;
   dps_number: number | null;
+  dps_id?: string | null;
   nfse_number: string | null;
   access_key: string | null;
   environment: NfseEnvironment;
+  transmission_provider?: NfseTransmissionProvider;
   status: NfseInvoiceStatus;
   competence: string;
   issue_date: string;
@@ -171,15 +206,27 @@ export interface NfseInvoice {
   iss_amount: number;
   iss_retained: boolean;
   approx_tax_amount: number;
+  irrf_base: number;
   irrf_amount: number;
+  inss_base: number;
   inss_amount: number;
+  csrf_base: number;
   csrf_amount: number;
   pis_cofins_csll_type: string;
   net_amount: number;
   payload_snapshot: Record<string, any>;
   error_message: string | null;
+  protocol_number?: string | null;
+  authorized_at?: string | null;
+  xml_dps_path?: string | null;
+  xml_nfse_path?: string | null;
+  danfse_pdf_path?: string | null;
+  cancellation_code?: string | null;
   cancellation_reason: string | null;
+  cancellation_protocol?: string | null;
+  cancellation_xml_path?: string | null;
   cancelled_at: string | null;
+  sefin_response_raw?: Record<string, any> | null;
   created_at: string;
 }
 
@@ -273,4 +320,51 @@ export const EXPORT_TEMP_GOODS_LINK_OPTIONS: { value: string; label: string }[] 
   { value: '0', label: 'Não' },
   { value: '1', label: 'Vinculada - Declaração de Importação' },
   { value: '2', label: 'Vinculada - Declaração de Exportação' },
+];
+
+export const SIMPLES_APURATION_REGIME_OPTIONS: { value: '1' | '2' | '3'; label: string }[] = [
+  { value: '1', label: '1 - Tributos federais e municipal pelo Simples Nacional (DAS)' },
+  { value: '2', label: '2 - Federais pelo SN e ISSQN por fora (guia municipal)' },
+  { value: '3', label: '3 - Federais e municipal por fora do SN (sublimite excedido)' },
+];
+
+export const ISS_IMMUNITY_TYPE_OPTIONS: { value: string; label: string }[] = [
+  { value: '', label: 'Não informado (Selecione...)' },
+  { value: '0', label: '0 - Imunidade (tipo não informado na nota de origem)' },
+  { value: '1', label: '1 - Patrimônio, renda ou serviços uns dos outros (entes públicos)' },
+  { value: '2', label: '2 - Templos de qualquer culto' },
+  { value: '3', label: '3 - Partidos políticos, sindicatos e instituições de educação/assistência' },
+  { value: '4', label: '4 - Livros, jornais, periódicos e papel destinado à impressão' },
+  { value: '5', label: '5 - Fonogramas e videofonogramas musicais produzidos no Brasil' },
+];
+
+export const PIS_COFINS_CST_OPTIONS: { value: string; label: string }[] = [
+  { value: '00', label: '00 - Nenhum / Não informar CST' },
+  { value: '01', label: '01 - Operação Tributável com Alíquota Básica' },
+  { value: '02', label: '02 - Operação Tributável com Alíquota Diferenciada' },
+  { value: '03', label: '03 - Operação Tributável com Alíquota por Unidade de Medida' },
+  { value: '04', label: '04 - Operação Tributável Monofásica - Revenda a Alíquota Zero' },
+  { value: '05', label: '05 - Operação Tributável por Substituição Tributária' },
+  { value: '06', label: '06 - Operação Tributável a Alíquota Zero' },
+  { value: '07', label: '07 - Operação Isenta da Contribuição' },
+  { value: '08', label: '08 - Operação sem Incidência da Contribuição' },
+  { value: '09', label: '09 - Operação com Suspensão da Contribuição' },
+];
+
+export const NO_NIF_REASON_OPTIONS: { value: string; label: string }[] = [
+  { value: '', label: 'Possui NIF (informado acima)' },
+  { value: '0', label: '0 - Não informado na nota de origem' },
+  { value: '1', label: '1 - Dispensado do NIF' },
+  { value: '2', label: '2 - Não exigência do NIF' },
+];
+
+export const TRANSMISSION_PROVIDER_OPTIONS: { value: NfseTransmissionProvider; label: string }[] = [
+  { value: 'sefin_nacional', label: 'Sefin Nacional (API Direta — MEI / Simples / Nacional)' },
+  { value: 'integrador', label: 'Integrador Externo (Prefeituras Legadas / Presumido / Real)' },
+];
+
+export const SEFIN_CANCELLATION_REASON_OPTIONS: { value: string; label: string }[] = [
+  { value: '1', label: '1 - Erro na emissão' },
+  { value: '2', label: '2 - Serviço não prestado' },
+  { value: '9', label: '9 - Outros' },
 ];

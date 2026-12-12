@@ -18,8 +18,19 @@ export interface NfseTaxCalculationInput {
   inssRate: number;
   csrfBasePercent: number;
   csrfRate: number;
+  pisRate?: number;
+  cofinsRate?: number;
+  csllRate?: number;
   pisCofinsCsllType: PisCofinsCsllRetentionType;
   deductFederalFromNet: boolean;
+  recipientDocumentType?: 'CNPJ' | 'CPF' | 'NIF';
+  retainFederalForPf?: boolean;
+  retainIrrfBelow10?: boolean;
+  retainCsrfBelow10?: boolean;
+  issBaseOverride?: number | null;
+  irrfBaseOverride?: number | null;
+  inssBaseOverride?: number | null;
+  csrfBaseOverride?: number | null;
 }
 
 export interface NfseTaxCalculationResult {
@@ -33,6 +44,9 @@ export interface NfseTaxCalculationResult {
   inssAmount: number;
   csrfBase: number;
   csrfAmount: number;
+  pisAmount: number;
+  cofinsAmount: number;
+  csllAmount: number;
   totalFederalRetained: number;
   netAmount: number;
 }
@@ -80,7 +94,11 @@ export const calculateNfseTaxes = (input: NfseTaxCalculationInput): NfseTaxCalcu
     : round2(Math.min(netAfterDiscount, rawDeduction));
 
   const issBaseFactor = Math.max(0, Math.min(100, Number(input.issBasePercent) || 0)) / 100;
-  const issBase = round2(Math.max(0, (netAfterDiscount - deductionsAmount) * issBaseFactor));
+  const computedIssBase = round2(Math.max(0, (netAfterDiscount - deductionsAmount) * issBaseFactor));
+  const issBase =
+    input.issBaseOverride !== null && input.issBaseOverride !== undefined
+      ? round2(Math.max(0, Number(input.issBaseOverride) || 0))
+      : computedIssBase;
 
   const isTaxableIss = input.issOperationNature === 'tributavel';
   const issAmount = isTaxableIss
@@ -89,21 +107,64 @@ export const calculateNfseTaxes = (input: NfseTaxCalculationInput): NfseTaxCalcu
 
   const approxTaxAmount = round2(netAfterDiscount * (Math.max(0, Number(input.approxTaxRate) || 0) / 100));
 
-  const irrfBase = round2(netAfterDiscount * (Math.max(0, Number(input.irrfBasePercent) || 0) / 100));
-  const irrfAmount = round2(irrfBase * (Math.max(0, Number(input.irrfRate) || 0) / 100));
+  const skipFederalForPf = input.recipientDocumentType === 'CPF' && input.retainFederalForPf === false;
+
+  const computedIrrfBase = round2(netAfterDiscount * (Math.max(0, Number(input.irrfBasePercent) || 0) / 100));
+  const irrfBase =
+    input.irrfBaseOverride !== null && input.irrfBaseOverride !== undefined
+      ? round2(Math.max(0, Number(input.irrfBaseOverride) || 0))
+      : computedIrrfBase;
+  let irrfAmount = skipFederalForPf
+    ? 0
+    : round2(irrfBase * (Math.max(0, Number(input.irrfRate) || 0) / 100));
+  if (input.retainIrrfBelow10 === false && irrfAmount > 0 && irrfAmount < 10) {
+    irrfAmount = 0;
+  }
 
   const inssMode = input.inssDeductionMode || 'percentual';
-  const inssBase =
+  const computedInssBase =
     inssMode === 'valor'
       ? round2(Math.max(0, netAfterDiscount - Math.max(0, Number(input.inssDeductionValue) || 0)))
       : round2(netAfterDiscount * (Math.max(0, Math.min(100, Number(input.inssBasePercent) || 0)) / 100));
-  const inssAmount = round2(inssBase * (Math.max(0, Number(input.inssRate) || 0) / 100));
+  const inssBase =
+    input.inssBaseOverride !== null && input.inssBaseOverride !== undefined
+      ? round2(Math.max(0, Number(input.inssBaseOverride) || 0))
+      : computedInssBase;
+  const inssAmount = skipFederalForPf
+    ? 0
+    : round2(inssBase * (Math.max(0, Number(input.inssRate) || 0) / 100));
 
-  const csrfBase = round2(netAfterDiscount * (Math.max(0, Number(input.csrfBasePercent) || 0) / 100));
-  const csrfEnabled = input.pisCofinsCsllType !== '0';
-  const csrfAmount = csrfEnabled
-    ? round2(csrfBase * (Math.max(0, Number(input.csrfRate) || 0) / 100))
+  const computedCsrfBase = round2(netAfterDiscount * (Math.max(0, Number(input.csrfBasePercent) || 0) / 100));
+  const csrfBase =
+    input.csrfBaseOverride !== null && input.csrfBaseOverride !== undefined
+      ? round2(Math.max(0, Number(input.csrfBaseOverride) || 0))
+      : computedCsrfBase;
+  const csrfEnabled = !skipFederalForPf && input.pisCofinsCsllType !== '0';
+  const hasSplitCsrfRates =
+    (Number(input.pisRate) || 0) > 0 ||
+    (Number(input.cofinsRate) || 0) > 0 ||
+    (Number(input.csllRate) || 0) > 0;
+  let pisAmount = csrfEnabled && hasSplitCsrfRates
+    ? round2(csrfBase * (Math.max(0, Number(input.pisRate) || 0) / 100))
     : 0;
+  let cofinsAmount = csrfEnabled && hasSplitCsrfRates
+    ? round2(csrfBase * (Math.max(0, Number(input.cofinsRate) || 0) / 100))
+    : 0;
+  let csllAmount = csrfEnabled && hasSplitCsrfRates
+    ? round2(csrfBase * (Math.max(0, Number(input.csllRate) || 0) / 100))
+    : 0;
+  let csrfAmount = csrfEnabled
+    ? (hasSplitCsrfRates
+        ? round2(pisAmount + cofinsAmount + csllAmount)
+        : round2(csrfBase * (Math.max(0, Number(input.csrfRate) || 0) / 100)))
+    : 0;
+
+  if (input.retainCsrfBelow10 === false && csrfAmount > 0 && csrfAmount < 10) {
+    csrfAmount = 0;
+    pisAmount = 0;
+    cofinsAmount = 0;
+    csllAmount = 0;
+  }
 
   const totalFederalRetained = round2(irrfAmount + inssAmount + csrfAmount);
   const issDeducted = input.issRetained ? issAmount : 0;
@@ -122,6 +183,9 @@ export const calculateNfseTaxes = (input: NfseTaxCalculationInput): NfseTaxCalcu
     inssAmount,
     csrfBase,
     csrfAmount,
+    pisAmount,
+    cofinsAmount,
+    csllAmount,
     totalFederalRetained,
     netAmount,
   };

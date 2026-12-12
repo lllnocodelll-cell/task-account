@@ -37,16 +37,21 @@ import {
   EXPORT_MODE_OPTIONS,
   EXPORT_PARTY_LINK_OPTIONS,
   EXPORT_TEMP_GOODS_LINK_OPTIONS,
+  ISS_IMMUNITY_TYPE_OPTIONS,
   ISSQN_NATURE_OPTIONS,
   NfseClientOption,
   NfsePattern,
   NfseRecipient,
   NfseServiceItem,
+  NO_NIF_REASON_OPTIONS,
   PIS_COFINS_CSLL_OPTIONS,
+  PIS_COFINS_CST_OPTIONS,
   PisCofinsCsllRetentionType,
+  SIMPLES_APURATION_REGIME_OPTIONS,
   SIMPLES_OPTANT_OPTIONS,
   SPECIAL_TAX_REGIME_OPTIONS,
   SUPPLY_TYPE_OPTIONS,
+  TRANSMISSION_PROVIDER_OPTIONS,
 } from './nfseTypes';
 import {
   calculateNfseTaxes,
@@ -101,6 +106,8 @@ const createEmptyService = (
   iss_rate: 2,
   approx_tax_rate: 0,
   iss_exigibility_note: '',
+  iss_immunity_type: '',
+  additional_info: '',
   irrf_base_percent: 100,
   irrf_rate: 0,
   inss_base_percent: 100,
@@ -109,8 +116,15 @@ const createEmptyService = (
   inss_rate: 0,
   csrf_base_percent: 100,
   csrf_rate: 0,
+  pis_cofins_cst: '00',
+  pis_rate: 0,
+  cofins_rate: 0,
+  csll_rate: 0,
   pis_cofins_csll_type: '0',
   deduct_federal_from_net: true,
+  retain_federal_for_pf: false,
+  retain_irrf_below_10: false,
+  retain_csrf_below_10: false,
   export_mode: '',
   export_party_link: '',
   export_currency_code: '',
@@ -142,6 +156,8 @@ const createEmptyRecipient = (defaultServiceId: string | null): NfseRecipient =>
   foreign_postal_code: '',
   foreign_state_province: '',
   foreign_country: '',
+  foreign_country_code: '',
+  no_nif_reason: '',
   municipal_registration: '',
   is_service_export: false,
   is_governmental: false,
@@ -168,11 +184,12 @@ const createInitialPattern = (orgId: string): NfsePattern => {
     emitter_municipal_registration: '',
     emitter_tax_regime: '',
     simples_optant: 'nao_optante',
-    simples_apuration_regime: 'sn',
+    simples_apuration_regime: '1',
     special_tax_regime: '0',
     dps_series: '1',
     dps_next_number: 1,
     environment: 'homologacao',
+    transmission_provider: 'sefin_nacional',
     credential_mode: 'contador_procuracao',
     cert_subject: '',
     cert_cnpj: '',
@@ -621,8 +638,14 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
       inssRate: currentService.inss_rate,
       csrfBasePercent: 100,
       csrfRate: currentService.csrf_rate,
+      pisRate: currentService.pis_rate,
+      cofinsRate: currentService.cofins_rate,
+      csllRate: currentService.csll_rate,
       pisCofinsCsllType: currentService.pis_cofins_csll_type,
       deductFederalFromNet: currentService.deduct_federal_from_net,
+      retainFederalForPf: currentService.retain_federal_for_pf,
+      retainIrrfBelow10: currentService.retain_irrf_below_10,
+      retainCsrfBelow10: currentService.retain_csrf_below_10,
     });
   }, [fedSimBaseValue, currentService]);
 
@@ -990,6 +1013,43 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                 />
               </div>
             </div>
+
+            {/* Condicional DPS Nacional: obrigatório quando Optante Simples Nacional = ME/EPP */}
+            {form.simples_optant === 'me_epp' && (
+              <div className="p-3.5 rounded-xl bg-indigo-50/50 dark:bg-indigo-500/10 border border-indigo-200/80 dark:border-indigo-500/30 glass-card-inset">
+                <Select
+                  label="Regime de Apuração dos Tributos no Simples Nacional (regApTribSN) *"
+                  value={form.simples_apuration_regime}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      simples_apuration_regime: e.target.value as NfsePattern['simples_apuration_regime'],
+                    }))
+                  }
+                  options={SIMPLES_APURATION_REGIME_OPTIONS}
+                  className="glass-chat-field"
+                />
+              </div>
+            )}
+
+            {/* Provedor de Transmissão (Arquitetura Híbrida: Sefin Nacional x Integrador) */}
+            <div className="p-3.5 rounded-xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 glass-card-inset">
+              <Select
+                label="Provedor de Transmissão da NFS-e"
+                value={form.transmission_provider || 'sefin_nacional'}
+                onChange={(e) =>
+                  setForm((p) => ({
+                    ...p,
+                    transmission_provider: e.target.value as NfsePattern['transmission_provider'],
+                  }))
+                }
+                options={TRANSMISSION_PROVIDER_OPTIONS}
+                className="glass-chat-field"
+              />
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5">
+                MEI e Simples Nacional em municípios aderentes podem usar a <strong>Sefin Nacional (API Direta)</strong> a custo zero; empresas em prefeituras legadas podem ser roteadas para um <strong>Integrador Externo</strong>.
+              </p>
+            </div>
           </div>
         )}
 
@@ -1156,6 +1216,14 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                     onChangeTagValues={setPreviewTagValues}
                     placeholder="Ex.: Serviços contábeis referente à competência {competencia}. Vencimento: {vencimento}."
                   />
+
+                  <Input
+                    label="Informações Complementares Padrão (xInfComp - Opcional)"
+                    value={currentService.additional_info}
+                    onChange={(e) => updateCurrentService({ additional_info: e.target.value })}
+                    placeholder="Ex.: Documento emitido por ME ou EPP optante pelo Simples Nacional."
+                    className="glass-chat-field"
+                  />
                 </div>
               )}
 
@@ -1296,6 +1364,16 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                     />
                   </div>
 
+                  {currentService.iss_operation_nature === 'imune' && (
+                    <Select
+                      label="Tipo de Imunidade (tpImunidade) *"
+                      value={currentService.iss_immunity_type}
+                      onChange={(e) => updateCurrentService({ iss_immunity_type: e.target.value })}
+                      options={ISS_IMMUNITY_TYPE_OPTIONS}
+                      className="glass-chat-field"
+                    />
+                  )}
+
                   {currentService.iss_operation_nature !== 'tributavel' && (
                     <Input
                       label="Justificativa / Amparo Legal (Imune, Exportação ou Não Incidência)"
@@ -1341,30 +1419,99 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
               {/* SUB-ABA 2.3: RETENÇÃO FEDERAL DO SERVIÇO */}
               {activeServiceSubTab === 'retencao' && (
                 <div className="space-y-4">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-end">
-                    <Select
-                      label="Tipo de Retenção PIS / COFINS / CSLL (CSRF) *"
-                      value={currentService.pis_cofins_csll_type}
-                      onChange={(e) =>
-                        updateCurrentService({ pis_cofins_csll_type: e.target.value as PisCofinsCsllRetentionType })
-                      }
-                      options={PIS_COFINS_CSLL_OPTIONS}
-                      className="glass-chat-field"
-                    />
-                    <div className="flex items-center justify-between p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 glass-chat-item">
-                      <div>
-                        <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 block">
-                          Abater retenções do Valor Líquido
-                        </span>
-                        <span className="text-[10px] text-slate-500 dark:text-slate-400">
-                          Subtrai IRRF, INSS e CSRF do líquido da nota
-                        </span>
-                      </div>
-                      <Toggle
-                        checked={currentService.deduct_federal_from_net}
-                        onChange={(checked) => updateCurrentService({ deduct_federal_from_net: checked })}
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
+                    <div className="lg:col-span-5">
+                      <Select
+                        label="Tipo de Retenção PIS / COFINS / CSLL (CSRF) *"
+                        value={currentService.pis_cofins_csll_type}
+                        onChange={(e) =>
+                          updateCurrentService({ pis_cofins_csll_type: e.target.value as PisCofinsCsllRetentionType })
+                        }
+                        options={PIS_COFINS_CSLL_OPTIONS}
+                        className="glass-chat-field"
                       />
                     </div>
+                    <div className="lg:col-span-4">
+                      <Select
+                        label="CST PIS / COFINS"
+                        value={currentService.pis_cofins_cst}
+                        onChange={(e) => updateCurrentService({ pis_cofins_cst: e.target.value })}
+                        options={PIS_COFINS_CST_OPTIONS}
+                        className="glass-chat-field"
+                      />
+                    </div>
+                    <div className="lg:col-span-3">
+                      <div className="h-10 flex items-center justify-between px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 glass-chat-item">
+                        <Tooltip content="Subtrai IRRF, INSS e CSRF do valor líquido da nota" position="top">
+                          <span className="text-xs font-medium text-slate-700 dark:text-slate-200 truncate pr-2 cursor-help">
+                            Abater do Líquido
+                          </span>
+                        </Tooltip>
+                        <Toggle
+                          checked={currentService.deduct_federal_from_net}
+                          onChange={(checked) => updateCurrentService({ deduct_federal_from_net: checked })}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Variáveis recorrentes de dispensa / aplicação de retenções federais */}
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                    {[
+                      {
+                        key: 'retain_federal_for_pf' as const,
+                        label: 'Reter Pessoa Física?',
+                        tooltip: 'Define se IRRF, INSS e CSRF devem ser retidos quando o tomador for CPF (Pessoa Física).',
+                        value: currentService.retain_federal_for_pf,
+                      },
+                      {
+                        key: 'retain_irrf_below_10' as const,
+                        label: 'Reter IRRF < R$ 10,00?',
+                        tooltip: 'Quando desativado (Não), dispensa a retenção de IRRF se o valor calculado for inferior a R$ 10,00.',
+                        value: currentService.retain_irrf_below_10,
+                      },
+                      {
+                        key: 'retain_csrf_below_10' as const,
+                        label: 'Reter CSRF < R$ 10,00?',
+                        tooltip: 'Quando desativado (Não), dispensa a retenção de PIS/COFINS/CSLL (CSRF) se a soma for inferior a R$ 10,00.',
+                        value: currentService.retain_csrf_below_10,
+                      },
+                    ].map((rule) => (
+                      <div
+                        key={rule.key}
+                        className="px-3 py-2 rounded-xl bg-white/80 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 glass-chat-item flex items-center justify-between gap-2"
+                      >
+                        <Tooltip content={rule.tooltip} position="top">
+                          <span className="text-xs font-medium text-slate-700 dark:text-slate-200 leading-tight cursor-help">
+                            {rule.label}
+                          </span>
+                        </Tooltip>
+                        <div className="h-8 w-24 shrink-0 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 glass-chat-tab-bar grid grid-cols-2 gap-0.5">
+                          <button
+                            type="button"
+                            onClick={() => updateCurrentService({ [rule.key]: false })}
+                            className={`rounded-md text-[11px] font-semibold transition-all cursor-pointer ${
+                              !rule.value
+                                ? 'bg-white dark:bg-slate-900 text-slate-800 dark:text-white shadow-sm glass-chat-tab-active'
+                                : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                            }`}
+                          >
+                            Não
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateCurrentService({ [rule.key]: true })}
+                            className={`rounded-md text-[11px] font-semibold transition-all cursor-pointer ${
+                              rule.value
+                                ? 'bg-indigo-600 dark:bg-indigo-500 text-white shadow-sm'
+                                : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                            }`}
+                          >
+                            Sim
+                          </button>
+                        </div>
+                      </div>
+                    ))}
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-stretch">
@@ -1410,6 +1557,44 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                           onChange={(val) => updateCurrentService({ csrf_rate: val ?? 0 })}
                           className="glass-chat-field"
                         />
+                        <div className="grid grid-cols-3 gap-2 pt-1 border-t border-slate-200/70 dark:border-slate-700/60">
+                          <NfseNumericInput
+                            label="PIS (%)"
+                            suffix="%"
+                            max={100}
+                            value={currentService.pis_rate}
+                            onChange={(val) => {
+                              const nextPis = val ?? 0;
+                              const sum = Number((nextPis + currentService.cofins_rate + currentService.csll_rate).toFixed(4));
+                              updateCurrentService({ pis_rate: nextPis, csrf_rate: sum });
+                            }}
+                            className="glass-chat-field"
+                          />
+                          <NfseNumericInput
+                            label="COFINS (%)"
+                            suffix="%"
+                            max={100}
+                            value={currentService.cofins_rate}
+                            onChange={(val) => {
+                              const nextCofins = val ?? 0;
+                              const sum = Number((currentService.pis_rate + nextCofins + currentService.csll_rate).toFixed(4));
+                              updateCurrentService({ cofins_rate: nextCofins, csrf_rate: sum });
+                            }}
+                            className="glass-chat-field"
+                          />
+                          <NfseNumericInput
+                            label="CSLL (%)"
+                            suffix="%"
+                            max={100}
+                            value={currentService.csll_rate}
+                            onChange={(val) => {
+                              const nextCsll = val ?? 0;
+                              const sum = Number((currentService.pis_rate + currentService.cofins_rate + nextCsll).toFixed(4));
+                              updateCurrentService({ csll_rate: nextCsll, csrf_rate: sum });
+                            }}
+                            className="glass-chat-field"
+                          />
+                        </div>
                         <div className="pt-2 border-t border-slate-200/70 dark:border-slate-700/60 flex justify-between text-xs">
                           <span className="text-slate-500 dark:text-slate-400">Simulado:</span>
                           <strong className="text-slate-800 dark:text-slate-100">
@@ -1945,6 +2130,14 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                   {/* #4 Campos de Endereço */}
                   {currentRecipient.document_type === 'NIF' ? (
                     <div className="space-y-3">
+                      <Select
+                        label="Motivo de Não Informação do NIF (cNaoNIF — apenas se não possuir NIF)"
+                        value={currentRecipient.no_nif_reason}
+                        onChange={(e) => updateCurrentRecipient({ no_nif_reason: e.target.value })}
+                        options={NO_NIF_REASON_OPTIONS}
+                        className="glass-chat-field"
+                      />
+
                       <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
                         <div className="sm:col-span-3">
                           <Input
@@ -1955,7 +2148,7 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                             className="glass-chat-field"
                           />
                         </div>
-                        <div className="sm:col-span-6">
+                        <div className="sm:col-span-5">
                           <Input
                             label="Logradouro"
                             value={currentRecipient.street}
@@ -1964,7 +2157,7 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                             className="glass-chat-field"
                           />
                         </div>
-                        <div className="sm:col-span-3">
+                        <div className="sm:col-span-2">
                           <Input
                             label="Número"
                             value={currentRecipient.street_number}
@@ -1973,10 +2166,19 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                             className="glass-chat-field"
                           />
                         </div>
+                        <div className="sm:col-span-2">
+                          <Input
+                            label="Complemento"
+                            value={currentRecipient.complement}
+                            onChange={(e) => updateCurrentRecipient({ complement: e.target.value })}
+                            placeholder="Suite / Sala"
+                            className="glass-chat-field"
+                          />
+                        </div>
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                        <div className="sm:col-span-3">
+                        <div className="sm:col-span-2">
                           <Input
                             label="Bairro"
                             value={currentRecipient.neighborhood}
@@ -2001,13 +2203,26 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                             className="glass-chat-field"
                           />
                         </div>
-                        <div className="sm:col-span-3">
+                        <div className="sm:col-span-2">
                           <Input
                             label="País"
                             value={currentRecipient.foreign_country}
                             onChange={(e) => updateCurrentRecipient({ foreign_country: e.target.value })}
-                            placeholder="Ex.: Estados Unidos"
+                            placeholder="Ex.: EUA"
                             className="glass-chat-field"
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <Input
+                            label="ISO País (cPais)"
+                            value={currentRecipient.foreign_country_code}
+                            onChange={(e) =>
+                              updateCurrentRecipient({
+                                foreign_country_code: e.target.value.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 2),
+                              })
+                            }
+                            placeholder="US / PT"
+                            className="glass-chat-field font-mono uppercase"
                           />
                         </div>
                       </div>
@@ -2024,7 +2239,7 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                             className="glass-chat-field"
                           />
                         </div>
-                        <div className="sm:col-span-6">
+                        <div className="sm:col-span-5">
                           <Input
                             label="Logradouro"
                             value={currentRecipient.street}
@@ -2033,12 +2248,21 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                             className="glass-chat-field"
                           />
                         </div>
-                        <div className="sm:col-span-3">
+                        <div className="sm:col-span-2">
                           <Input
                             label="Número"
                             value={currentRecipient.street_number}
                             onChange={(e) => updateCurrentRecipient({ street_number: e.target.value })}
                             placeholder="S/N"
+                            className="glass-chat-field"
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <Input
+                            label="Complemento"
+                            value={currentRecipient.complement}
+                            onChange={(e) => updateCurrentRecipient({ complement: e.target.value })}
+                            placeholder="Sala / Bloco"
                             className="glass-chat-field"
                           />
                         </div>

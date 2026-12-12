@@ -6,7 +6,6 @@ import {
   Settings,
   HelpCircle,
   LogOut,
-  Zap,
   ChevronLeft,
   ChevronRight,
   MessageSquareMore,
@@ -15,10 +14,10 @@ import {
   Sun,
   Moon,
   Smartphone,
-  Palette,
-  Receipt
+  Palette
 } from 'lucide-react';
-import { BrandLogo } from './ui/BrandLogo';
+import { ContadoorIcon, ContadoorLogo } from './ContadoorLogo';
+import { NfseLucideIcon } from './nfse/NfseLucideIcon';
 import { Tooltip } from './ui/Tooltip';
 import { UserRole } from '../types';
 import { usePWAInstall } from '../hooks/usePWAInstall';
@@ -323,7 +322,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={20} /> },
       { id: 'tasks', label: 'Tarefas', icon: <ListTodo size={20} /> },
       { id: 'clients', label: 'Cadastros', icon: <Users size={20} /> },
-      { id: 'nfse', label: 'NFS-e', icon: <Receipt size={20} /> },
+      { id: 'nfse', label: 'NFS-e', icon: <NfseLucideIcon size={20} /> },
       {
         id: 'chat',
         label: 'Chat',
@@ -485,15 +484,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div
         onMouseEnter={handleSidebarMouseEnter}
         onMouseLeave={handleSidebarMouseLeave}
-        className={`fixed left-0 top-0 bottom-0 md:left-3 md:top-3 md:bottom-auto mobile-sidebar-safe rounded-r-2xl md:rounded-2xl flex flex-col z-[80] transition-all duration-300 ease-in-out ${
-          isGlassMode
-            ? 'p-1.5 bg-white/35 dark:bg-slate-800/35 backdrop-blur-lg backdrop-saturate-150 border-r md:border border-white/85 dark:border-white/20 md:ring-1 md:ring-slate-900/5 dark:md:ring-white/10 shadow-[0_14px_38px_rgba(15,23,42,0.12),inset_0_1px_0_rgba(255,255,255,0.95)] dark:shadow-[0_22px_52px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(255,255,255,0.20)]'
-            : 'bg-white dark:bg-slate-900 border-r md:border border-slate-200 dark:border-slate-800 shadow-[0_12px_36px_rgba(15,23,42,0.08)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.55)]'
-        } ${
-          isCollapsed ? 'w-20' : 'w-64'
-        } ${
-          isDesktopMinimizedBox ? 'md:w-16 md:h-16' : 'md:h-[calc(100vh-1.5rem)]'
-        } ${isMobileOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full md:translate-x-0'}`}
+        className={`fixed left-0 top-0 bottom-0 md:left-3 md:top-3 md:bottom-auto mobile-sidebar-safe rounded-r-2xl md:rounded-2xl flex flex-col z-[80] transition-all duration-300 ease-in-out ${isGlassMode
+          ? 'p-1.5 bg-white/35 dark:bg-slate-800/35 backdrop-blur-lg backdrop-saturate-150 border-r md:border border-white/85 dark:border-white/20 md:ring-1 md:ring-slate-900/5 dark:md:ring-white/10 shadow-[0_14px_38px_rgba(15,23,42,0.12),inset_0_1px_0_rgba(255,255,255,0.95)] dark:shadow-[0_22px_52px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(255,255,255,0.20)]'
+          : 'bg-white dark:bg-slate-900 border-r md:border border-slate-200 dark:border-slate-800 shadow-[0_12px_36px_rgba(15,23,42,0.08)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.55)]'
+          } ${isCollapsed ? 'w-20' : 'w-64'
+          } ${isDesktopMinimizedBox ? 'md:w-16 md:h-16' : 'md:h-[calc(100vh-1.5rem)]'
+          } ${isMobileOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full md:translate-x-0'}`}
       >
         <button
           type="button"
@@ -506,28 +502,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* Container interno encaixado dentro da moldura translúcida */}
         <div
-          className={`flex-1 flex flex-col min-h-0 w-full ${
-            isGlassMode
-              ? 'rounded-r-[11px] md:rounded-[11px] bg-gradient-to-b from-white/60 via-white/40 to-white/50 dark:from-slate-900/65 dark:via-slate-950/55 dark:to-slate-950/65 border border-white/80 dark:border-white/10 shadow-[inset_0_2px_6px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[inset_0_2px_8px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.12)]'
-              : ''
-          }`}
+          className={`flex-1 flex flex-col min-h-0 w-full ${isGlassMode
+            ? 'rounded-r-[11px] md:rounded-[11px] bg-gradient-to-b from-white/60 via-white/40 to-white/50 dark:from-slate-900/65 dark:via-slate-950/55 dark:to-slate-950/65 border border-white/80 dark:border-white/10 shadow-[inset_0_2px_6px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[inset_0_2px_8px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.12)]'
+            : ''
+            }`}
         >
           <div
-            className={`flex items-center border-slate-200/70 dark:border-white/10 transition-all duration-200 ${
-              isGlassMode
-                ? isDesktopMinimizedBox
-                  ? 'h-[58px] border-b md:h-full md:border-b-0'
-                  : 'h-[58px] border-b'
-                : isDesktopMinimizedBox
-                  ? 'h-16 border-b md:h-full md:border-b-0'
-                  : 'h-16 border-b'
-            } ${
-              isCollapsed
+            className={`flex items-center border-slate-200/70 dark:border-white/10 transition-all duration-200 ${isGlassMode
+              ? isDesktopMinimizedBox
+                ? 'h-[58px] border-b md:h-full md:border-b-0'
+                : 'h-[58px] border-b'
+              : isDesktopMinimizedBox
+                ? 'h-16 border-b md:h-full md:border-b-0'
+                : 'h-16 border-b'
+              } ${isCollapsed
                 ? 'justify-center px-2'
                 : isDesktopMinimizedBox
                   ? 'px-5 md:justify-center md:px-0'
                   : 'px-5'
-            }`}
+              }`}
           >
             <Tooltip
               content={
@@ -553,24 +546,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 className="relative flex items-center justify-center rounded-xl focus:outline-none cursor-pointer group/logo transition-transform active:scale-95"
               >
                 {isCollapsed ? (
-                  <div className="relative w-8 h-8 rounded-xl bg-yellow-400 flex items-center justify-center text-slate-950 font-black shadow-[0_0_15px_rgba(250,204,21,0.4)] shrink-0 transition-transform group-hover/logo:scale-105">
-                    <Zap size={18} className="fill-slate-950 stroke-slate-950" />
+                  <div className="relative flex items-center justify-center shrink-0 transition-transform group-hover/logo:scale-105">
+                    <ContadoorIcon className="w-11 h-11" />
                     {isDesktopMinimizedBox && hasPendingAlerts && (
-                      <span className="hidden md:block absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-indigo-500 ring-2 ring-white dark:ring-slate-900 animate-pulse" />
+                      <span className="hidden md:block absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-indigo-500 ring-2 ring-white dark:ring-slate-900 animate-pulse" />
                     )}
                   </div>
                 ) : isDesktopMinimizedBox ? (
                   <>
-                    <BrandLogo size="md" className="md:hidden" />
-                    <div className="hidden md:flex relative w-8 h-8 rounded-xl bg-yellow-400 items-center justify-center text-slate-950 font-black shadow-[0_0_15px_rgba(250,204,21,0.4)] shrink-0 transition-transform group-hover/logo:scale-105">
-                      <Zap size={18} className="fill-slate-950 stroke-slate-950" />
+                    <ContadoorLogo className="md:hidden" />
+                    <div className="hidden md:flex relative items-center justify-center shrink-0 transition-transform group-hover/logo:scale-105">
+                      <ContadoorIcon className="w-11 h-11" />
                       {hasPendingAlerts && (
-                        <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-indigo-500 ring-2 ring-white dark:ring-slate-900 animate-pulse" />
+                        <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-indigo-500 ring-2 ring-white dark:ring-slate-900 animate-pulse" />
                       )}
                     </div>
                   </>
                 ) : (
-                  <BrandLogo size="md" className="group-hover/logo:opacity-90 transition-opacity" />
+                  <ContadoorLogo className="group-hover/logo:opacity-90 transition-opacity" />
                 )}
               </button>
             </Tooltip>
@@ -578,11 +571,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
           {/* Corpo retrátil da gaveta (encolhe suavemente para dentro do ícone no desktop) */}
           <div
-            className={`flex-1 flex flex-col min-h-0 transition-all duration-200 origin-top ${
-              isDesktopMinimizedBox
-                ? 'md:max-h-0 md:opacity-0 md:scale-y-95 md:pointer-events-none md:overflow-hidden'
-                : 'opacity-100'
-            }`}
+            className={`flex-1 flex flex-col min-h-0 transition-all duration-200 origin-top ${isDesktopMinimizedBox
+              ? 'md:max-h-0 md:opacity-0 md:scale-y-95 md:pointer-events-none md:overflow-hidden'
+              : 'opacity-100'
+              }`}
           >
             {/* Main Navigation */}
             <nav className={`flex-1 py-5 space-y-1 ${isGlassMode ? 'px-2' : 'px-3'}`}>
@@ -591,105 +583,105 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
             {/* Bottom Navigation & Logout */}
             <div className={`pb-4 space-y-1 ${isGlassMode ? 'px-2' : 'px-3'}`}>
-          <div className="border-t border-slate-200/70 dark:border-white/10 my-2 mx-2" />
+              <div className="border-t border-slate-200/70 dark:border-white/10 my-2 mx-2" />
 
-          <button
-            type="button"
-            onClick={toggleTheme}
-            className={`group w-full flex items-center px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap relative text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-white/45 dark:hover:bg-slate-800/50 cursor-pointer ${isCollapsed ? 'justify-center' : 'justify-between'}`}
-          >
-            <div className={`flex items-center min-w-0 ${isCollapsed ? '' : 'gap-3'}`}>
-              <div className="shrink-0 relative">
-                {isDarkMode ? <Sun size={20} /> : <Moon size={20} />}
-              </div>
-              <span className={`transition-all duration-300 truncate ${isCollapsed ? 'opacity-0 w-0 hidden' : 'opacity-100'}`}>
-                {isDarkMode ? "Modo Claro" : "Modo Escuro"}
-              </span>
-            </div>
-
-            {/* Tooltip */}
-            {isCollapsed && (
-              <div className="absolute left-full top-1/2 -translate-y-1/2 ml-2 px-2.5 py-1.5 bg-slate-900 dark:bg-slate-800 text-white text-xs font-medium rounded shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200 z-50 pointer-events-none whitespace-nowrap border border-slate-700">
-                {isDarkMode ? "Modo Claro" : "Modo Escuro"}
-              </div>
-            )}
-          </button>
-
-          {onChangeBackgroundTheme && (
-            <button
-              type="button"
-              onClick={() => {
-                setIsHoverPeek(false);
-                setIsThemeModalOpen(true);
-                onCloseMobile();
-              }}
-              className={`group w-full flex items-center px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap relative text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-white/45 dark:hover:bg-slate-800/50 cursor-pointer ${isCollapsed ? 'justify-center' : 'justify-between'}`}
-            >
-              <div className={`flex items-center min-w-0 ${isCollapsed ? '' : 'gap-3'}`}>
-                <div className="shrink-0 relative">
-                  <Palette size={20} />
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className={`group w-full flex items-center px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap relative text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-white/45 dark:hover:bg-slate-800/50 cursor-pointer ${isCollapsed ? 'justify-center' : 'justify-between'}`}
+              >
+                <div className={`flex items-center min-w-0 ${isCollapsed ? '' : 'gap-3'}`}>
+                  <div className="shrink-0 relative">
+                    {isDarkMode ? <Sun size={20} /> : <Moon size={20} />}
+                  </div>
+                  <span className={`transition-all duration-300 truncate ${isCollapsed ? 'opacity-0 w-0 hidden' : 'opacity-100'}`}>
+                    {isDarkMode ? "Modo Claro" : "Modo Escuro"}
+                  </span>
                 </div>
-                <span className={`transition-all duration-300 truncate ${isCollapsed ? 'opacity-0 w-0 hidden' : 'opacity-100'}`}>
-                  Temas
-                </span>
-              </div>
 
-              {isCollapsed && (
-                <div className="absolute left-full top-1/2 -translate-y-1/2 ml-2 px-2.5 py-1.5 bg-slate-900 dark:bg-slate-800 text-white text-xs font-medium rounded shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200 z-50 pointer-events-none whitespace-nowrap border border-slate-700">
-                  Temas de Fundo
-                </div>
+                {/* Tooltip */}
+                {isCollapsed && (
+                  <div className="absolute left-full top-1/2 -translate-y-1/2 ml-2 px-2.5 py-1.5 bg-slate-900 dark:bg-slate-800 text-white text-xs font-medium rounded shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200 z-50 pointer-events-none whitespace-nowrap border border-slate-700">
+                    {isDarkMode ? "Modo Claro" : "Modo Escuro"}
+                  </div>
+                )}
+              </button>
+
+              {onChangeBackgroundTheme && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsHoverPeek(false);
+                    setIsThemeModalOpen(true);
+                    onCloseMobile();
+                  }}
+                  className={`group w-full flex items-center px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap relative text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-white/45 dark:hover:bg-slate-800/50 cursor-pointer ${isCollapsed ? 'justify-center' : 'justify-between'}`}
+                >
+                  <div className={`flex items-center min-w-0 ${isCollapsed ? '' : 'gap-3'}`}>
+                    <div className="shrink-0 relative">
+                      <Palette size={20} />
+                    </div>
+                    <span className={`transition-all duration-300 truncate ${isCollapsed ? 'opacity-0 w-0 hidden' : 'opacity-100'}`}>
+                      Temas
+                    </span>
+                  </div>
+
+                  {isCollapsed && (
+                    <div className="absolute left-full top-1/2 -translate-y-1/2 ml-2 px-2.5 py-1.5 bg-slate-900 dark:bg-slate-800 text-white text-xs font-medium rounded shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200 z-50 pointer-events-none whitespace-nowrap border border-slate-700">
+                      Temas de Fundo
+                    </div>
+                  )}
+                </button>
               )}
-            </button>
-          )}
 
-          {isMobile && !isStandalone && !isInstalled && onOpenInstall && (
-            <button
-              onClick={() => {
-                setIsHoverPeek(false);
-                onOpenInstall();
-              }}
-              className={`group w-full flex items-center px-3 py-2.5 rounded-xl text-sm font-medium transition-all whitespace-nowrap relative text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 hover:bg-indigo-500/10 dark:hover:bg-indigo-400/15 ${isCollapsed ? 'justify-center' : 'justify-between'}`}
-            >
-              <div className={`flex items-center min-w-0 ${isCollapsed ? '' : 'gap-3'}`}>
-                <div className="shrink-0 relative">
-                  <Smartphone size={20} className="text-indigo-500 animate-pulse" />
-                </div>
-                <span className={`transition-all duration-300 truncate font-semibold ${isCollapsed ? 'opacity-0 w-0 hidden' : 'opacity-100'}`}>
-                  Instalar App
-                </span>
-              </div>
+              {isMobile && !isStandalone && !isInstalled && onOpenInstall && (
+                <button
+                  onClick={() => {
+                    setIsHoverPeek(false);
+                    onOpenInstall();
+                  }}
+                  className={`group w-full flex items-center px-3 py-2.5 rounded-xl text-sm font-medium transition-all whitespace-nowrap relative text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 hover:bg-indigo-500/10 dark:hover:bg-indigo-400/15 ${isCollapsed ? 'justify-center' : 'justify-between'}`}
+                >
+                  <div className={`flex items-center min-w-0 ${isCollapsed ? '' : 'gap-3'}`}>
+                    <div className="shrink-0 relative">
+                      <Smartphone size={20} className="text-indigo-500 animate-pulse" />
+                    </div>
+                    <span className={`transition-all duration-300 truncate font-semibold ${isCollapsed ? 'opacity-0 w-0 hidden' : 'opacity-100'}`}>
+                      Instalar App
+                    </span>
+                  </div>
 
-              {/* Tooltip */}
-              {isCollapsed && (
-                <div className="absolute left-full top-1/2 -translate-y-1/2 ml-2 px-2.5 py-1.5 bg-slate-900 dark:bg-slate-800 text-white text-xs font-medium rounded shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200 z-50 pointer-events-none whitespace-nowrap border border-slate-700">
-                  Instalar Aplicativo
-                </div>
+                  {/* Tooltip */}
+                  {isCollapsed && (
+                    <div className="absolute left-full top-1/2 -translate-y-1/2 ml-2 px-2.5 py-1.5 bg-slate-900 dark:bg-slate-800 text-white text-xs font-medium rounded shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200 z-50 pointer-events-none whitespace-nowrap border border-slate-700">
+                      Instalar Aplicativo
+                    </div>
+                  )}
+                </button>
               )}
-            </button>
-          )}
 
-          {bottomMenuItems.map(renderMenuItem)}
+              {bottomMenuItems.map(renderMenuItem)}
 
-          <button
-            onClick={onLogout}
-            className={`group w-full flex items-center px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap relative text-slate-600 dark:text-slate-300 hover:text-red-600 dark:hover:text-white hover:bg-slate-900/5 dark:hover:bg-slate-800/50 ${isCollapsed ? 'justify-center' : 'justify-between'}`}
-          >
-            <div className={`flex items-center min-w-0 ${isCollapsed ? '' : 'gap-3'}`}>
-              <div className="shrink-0 relative">
-                <LogOut size={20} />
-              </div>
-              <span className={`transition-all duration-300 truncate ${isCollapsed ? 'opacity-0 w-0 hidden' : 'opacity-100'}`}>
-                Sair
-              </span>
-            </div>
+              <button
+                onClick={onLogout}
+                className={`group w-full flex items-center px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap relative text-slate-600 dark:text-slate-300 hover:text-red-600 dark:hover:text-white hover:bg-slate-900/5 dark:hover:bg-slate-800/50 ${isCollapsed ? 'justify-center' : 'justify-between'}`}
+              >
+                <div className={`flex items-center min-w-0 ${isCollapsed ? '' : 'gap-3'}`}>
+                  <div className="shrink-0 relative">
+                    <LogOut size={20} />
+                  </div>
+                  <span className={`transition-all duration-300 truncate ${isCollapsed ? 'opacity-0 w-0 hidden' : 'opacity-100'}`}>
+                    Sair
+                  </span>
+                </div>
 
-            {/* Tooltip Logout */}
-            {isCollapsed && (
-              <div className="absolute left-full top-1/2 -translate-y-1/2 ml-2 px-2.5 py-1.5 bg-slate-900 dark:bg-slate-800 text-white text-xs font-medium rounded shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200 z-50 pointer-events-none whitespace-nowrap border border-slate-700">
-                Sair
-              </div>
-            )}
-          </button>
+                {/* Tooltip Logout */}
+                {isCollapsed && (
+                  <div className="absolute left-full top-1/2 -translate-y-1/2 ml-2 px-2.5 py-1.5 bg-slate-900 dark:bg-slate-800 text-white text-xs font-medium rounded shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200 z-50 pointer-events-none whitespace-nowrap border border-slate-700">
+                    Sair
+                  </div>
+                )}
+              </button>
             </div>
           </div>
         </div>

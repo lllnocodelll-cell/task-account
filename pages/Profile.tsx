@@ -6,6 +6,7 @@ import { Input, Select } from '../components/ui/Input';
 import { Tooltip } from '../components/ui/Tooltip';
 import { User, Mail, Phone, MapPin, Camera, Shield, Key, Save, LogOut, Loader2, Briefcase, ScanFace, Building2, Upload, FileText, ExternalLink, HardDrive, ChevronDown, Eye, EyeOff, Check, X, Lock, ArrowLeft } from 'lucide-react';
 import { useToast } from '../contexts/ToastContext';
+import { OfficeNfseCertificateCard } from '../components/nfse/OfficeNfseCertificateCard';
 import { Modal } from '../components/ui/Modal';
 import { UserRole, TAX_REGIME_LABELS } from '../types';
 import { supabase } from '../utils/supabaseClient';
@@ -1380,6 +1381,13 @@ export const Profile: React.FC<ProfileProps> = ({ userProfile, onProfileUpdate, 
                                        )}
                                     </AnimatePresence>
                                  </div>
+
+                                 {profile?.role === 'gestor' && (
+                                    <OfficeNfseCertificateCard
+                                       orgId={profile.org_id || profile.id}
+                                       userId={profile.id}
+                                    />
+                                 )}
 
                                  <div className={`border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden bg-slate-50/50 dark:bg-slate-950/20 glass-card-inset shadow-sm ${profile?.role !== 'gestor' ? 'hidden' : ''}`}>
                                     <div 

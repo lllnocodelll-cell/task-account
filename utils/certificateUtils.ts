@@ -6,6 +6,9 @@ export interface ExtractedCertificateData {
   issuer: string;
   validFrom: string; // ISO String
   validTo: string; // ISO String
+  certPem?: string;
+  certChainPem?: string;
+  pkcs8KeyPem?: string;
 }
 
 export const readA1Certificate = async (file: File, password: string): Promise<ExtractedCertificateData> => {
@@ -26,15 +29,21 @@ export const readA1Certificate = async (file: File, password: string): Promise<E
         // Descriptografa e parseia o arquivo PKCS#12
         const p12 = forge.pkcs12.pkcs12FromAsn1(asn1, false, password);
 
-        // Extrai o bag de certificados
-        const certBags = p12.getBags({ bagType: forge.pki.oids.certBag });
-        const certBag = certBags[forge.pki.oids.certBag]?.[0];
+        // Extrai todos os certificados do PKCS#12 e identifica o certificado folha (não-CA) + cadeia ICP-Brasil
+        const allCertBags = p12.getBags({ bagType: forge.pki.oids.certBag })[forge.pki.oids.certBag] || [];
+        const allCerts = allCertBags.map((b: any) => b?.cert).filter(Boolean);
 
-        if (!certBag || !certBag.cert) {
+        if (allCerts.length === 0) {
            return reject(new Error("Nenhum certificado carregável foi encontrado no arquivo fornecido."));
         }
 
-        const cert = certBag.cert;
+        const isCaCert = (c: any): boolean => {
+          const bc = c.getExtension?.('basicConstraints');
+          return Boolean(bc && bc.cA);
+        };
+
+        const cert = allCerts.find((c: any) => !isCaCert(c)) || allCerts[0];
+        const chainCerts = allCerts.filter((c: any) => c !== cert);
 
         // Extrai datas de validade
         const validFrom = cert.validity.notBefore.toISOString();
@@ -64,12 +73,38 @@ export const readA1Certificate = async (file: File, password: string): Promise<E
         const issuerCN = getAttr(issuerFields, 'CN');
         const issuerName = (issuerO || issuerCN || "Emissor Desconhecido") as string;
 
+        // Extrai PEM do certificado folha, cadeia completa ICP-Brasil e chave privada PKCS#8
+        let certPem: string | undefined;
+        let certChainPem: string | undefined;
+        let pkcs8KeyPem: string | undefined;
+        try {
+          certPem = forge.pki.certificateToPem(cert);
+          const intermediatePems = chainCerts.map((c: any) => forge.pki.certificateToPem(c));
+          certChainPem = [certPem, ...intermediatePems].join('\n');
+          const keyBags =
+            p12.getBags({ bagType: forge.pki.oids.pkcs8ShroudedKeyBag })[forge.pki.oids.pkcs8ShroudedKeyBag] ||
+            p12.getBags({ bagType: forge.pki.oids.keyBag })[forge.pki.oids.keyBag];
+          const keyObj = keyBags?.[0]?.key;
+          if (keyObj) {
+            const rsaAsn1 = forge.pki.privateKeyToAsn1(keyObj);
+            const pkcs8Asn1 = forge.pki.wrapRsaPrivateKey(rsaAsn1);
+            const pkcs8Der = forge.asn1.toDer(pkcs8Asn1).getBytes();
+            const pkcs8B64 = forge.util.encode64(pkcs8Der).match(/.{1,64}/g)?.join('\n') || '';
+            pkcs8KeyPem = `-----BEGIN PRIVATE KEY-----\n${pkcs8B64}\n-----END PRIVATE KEY-----`;
+          }
+        } catch {
+          // Mantém compatibilidade caso o certificado não tenha chave privada exportável
+        }
+
         resolve({
           companyName,
           document,
           issuer: issuerName,
           validFrom,
-          validTo
+          validTo,
+          certPem,
+          certChainPem,
+          pkcs8KeyPem
         });
 
       } catch (err: any) {

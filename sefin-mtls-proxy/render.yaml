@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: contadoor-sefin-mtls-proxy
+    runtime: node
+    plan: free
+    rootDir: sefin-mtls-proxy
+    buildCommand: ""
+    startCommand: node server.mjs
+    healthCheckPath: /health
+    envVars:
+      - key: SEFIN_PROXY_SECRET
+        generateValue: true

@@ -658,6 +658,12 @@ interface KanbanColFilter {
   hasTag: boolean;
 }
 
+const getDefaultPreviousMonthCompetence = (): string => {
+  const now = new Date();
+  const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  return `${lastMonth.getFullYear()}-${(lastMonth.getMonth() + 1).toString().padStart(2, '0')}`;
+};
+
 const EMPTY_COL_FILTER: KanbanColFilter = {
   taskName: '', 
   responsible: '', 
@@ -675,12 +681,19 @@ const EMPTY_COL_FILTER: KanbanColFilter = {
   hasTag: false
 };
 
+const createDefaultKanbanColFilter = (): KanbanColFilter => ({
+  ...EMPTY_COL_FILTER,
+  competence: getDefaultPreviousMonthCompetence(),
+});
+
 // --- Kanban Column Component ---
 interface KanbanColumnProps {
   title: string;
   status: TaskStatus;
   tasks: Task[];
+  allTasks: Task[];
   totalTasks: number;
+  maxRender?: number;
   onEdit: (task: Task) => void;
   onConclude: (id: string) => void;
   onDelete: (task: Task) => void;
@@ -705,7 +718,9 @@ const KanbanColumn: React.FC<KanbanColumnProps> = ({
   title,
   status,
   tasks,
+  allTasks,
   totalTasks,
+  maxRender = 100,
   onEdit,
   onConclude,
   onDelete,
@@ -726,7 +741,7 @@ const KanbanColumn: React.FC<KanbanColumnProps> = ({
   cardsMaxHeight
 }) => {
   const [isDragOver, setIsDragOver] = useState(false);
-  const [colFilter, setColFilter] = useState<KanbanColFilter>(EMPTY_COL_FILTER);
+  const [colFilter, setColFilter] = useState<KanbanColFilter>(() => createDefaultKanbanColFilter());
   const [isFilterOpen, setIsFilterOpen] = useState(false);
   const [filterCoords, setFilterCoords] = useState<{ top: number; left: number; maxPanelH: number }>({ top: 0, left: 0, maxPanelH: 400 });
   const [expandedFilterSections, setExpandedFilterSections] = useState<Record<string, boolean>>({
@@ -812,6 +827,16 @@ const KanbanColumn: React.FC<KanbanColumnProps> = ({
     return (a.dueDate || '').localeCompare(b.dueDate || '');
   });
 
+  const macroTotalTasks = colFilter.competence
+    ? allTasks.filter((t) =>
+        (t.competence || '').toLowerCase().includes(colFilter.competence.toLowerCase())
+      ).length
+    : (allTasks.length || totalTasks);
+
+  const visibleCount = localFilteredTasks.length;
+  const macroPercent = macroTotalTasks > 0 ? Math.round((visibleCount / macroTotalTasks) * 100) : 0;
+  const renderedKanbanTasks = localFilteredTasks.slice(0, maxRender);
+
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
@@ -886,23 +911,21 @@ const KanbanColumn: React.FC<KanbanColumnProps> = ({
           <h3 className="text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-[0.1em]">{title}</h3>
 
           <div className="flex items-center gap-1.5">
-            {/* Contador: X/Total de tarefas */}
+            {/* Contador: X/Total macro do período */}
             <Tooltip
               content={
                 isFilterActive
-                  ? `${localFilteredTasks.length} de ${totalTasks} tarefa${totalTasks === 1 ? '' : 's'} (${tasks.length} nesta coluna)`
-                  : `${tasks.length} de ${totalTasks} tarefa${totalTasks === 1 ? '' : 's'}`
+                  ? `${visibleCount} de ${macroTotalTasks} tarefa${macroTotalTasks === 1 ? '' : 's'}${colFilter.competence ? ` (comp. ${colFilter.competence.split('-').reverse().join('/')})` : ''}`
+                  : `${visibleCount} de ${macroTotalTasks} tarefa${macroTotalTasks === 1 ? '' : 's'}`
               }
               position="top"
             >
               <span className="bg-slate-200 dark:bg-slate-800 glass-control-pill text-slate-700 dark:text-slate-300 text-[10px] px-1.5 py-0.5 rounded font-bold cursor-default">
-                {isFilterActive ? `${localFilteredTasks.length}/${totalTasks}` : `${tasks.length}/${totalTasks}`}
+                {`${visibleCount}/${macroTotalTasks}`}
               </span>
             </Tooltip>
             <span className={`text-[10px] font-black px-1.5 py-0.5 rounded ${accent.badge}`}>
-              {totalTasks > 0
-                ? Math.round(((isFilterActive ? localFilteredTasks.length : tasks.length) / totalTasks) * 100)
-                : 0}%
+              {macroPercent}%
             </span>
 
             {/* Botão de Filtro */}
@@ -1201,7 +1224,7 @@ const KanbanColumn: React.FC<KanbanColumnProps> = ({
         className="flex-1 min-h-0 overflow-y-auto overscroll-contain [&::-webkit-scrollbar]:hidden [&::-webkit-scrollbar]:w-0 [&::-webkit-scrollbar]:h-0 [-ms-overflow-style:none] [scrollbar-width:none] space-y-3 px-1 pb-2"
         style={cardsMaxHeight ? { maxHeight: cardsMaxHeight } : undefined}
       >
-        {localFilteredTasks.map(task => {
+        {renderedKanbanTasks.map(task => {
           const clientData = clients.find(c => c.id === task.clientId);
           const visibleAnnexes = task.selectedAnnexes?.filter(a => a !== 'Nulo' && a !== 'Sem Anexo') || [];
           const hasSimplesBadges = ['simples', 'simples_iva'].includes(task.taxRegime) && (
@@ -1676,9 +1699,7 @@ export const Tasks: React.FC<{
 
   // Filter Values State
   const [filters, setFilters] = useState(() => {
-    const now = new Date();
-    const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-    const defaultCompetence = `${lastMonth.getFullYear()}-${(lastMonth.getMonth() + 1).toString().padStart(2, '0')}`;
+    const defaultCompetence = getDefaultPreviousMonthCompetence();
 
     return {
       clientName: '',
@@ -1792,8 +1813,8 @@ export const Tasks: React.FC<{
     return (a.dueDate || '').localeCompare(b.dueDate || '');
   });
 
-  // Base de tarefas para o Kanban e cards: respeita todos os filtros globais (exceto status)
-  const kanbanBaseTasks = cardsTasks;
+  // Base de tarefas para o Kanban: independente dos filtros da Tabela (cada coluna controla seu próprio filtro, iniciando no mês anterior)
+  const kanbanBaseTasks = tasks;
 
   const totalTasks = cardsTasks.length;
   const pendingCount = cardsTasks.filter(t => t.status === TaskStatus.PENDENTE).length;
@@ -1807,9 +1828,7 @@ export const Tasks: React.FC<{
   };
 
   const clearFilters = () => {
-    const now = new Date();
-    const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-    const defaultCompetence = `${lastMonth.getFullYear()}-${(lastMonth.getMonth() + 1).toString().padStart(2, '0')}`;
+    const defaultCompetence = getDefaultPreviousMonthCompetence();
 
     setFilters({
       clientName: '',
@@ -3225,11 +3244,13 @@ export const Tasks: React.FC<{
 
   const headerInputClass = "mt-2 w-full h-8 text-xs px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 glass-chat-field text-slate-700 dark:text-slate-200 focus:ring-1 focus:ring-indigo-500 focus:outline-none shadow-sm animate-in fade-in slide-in-from-top-1 duration-200";
 
+  const defaultKanbanComp = getDefaultPreviousMonthCompetence();
+  const kanbanDefaultPeriodTasks = kanbanBaseTasks.filter(t => t.competence === defaultKanbanComp);
   const isKanbanLimitBannerVisible = layoutMode === 'kanban' && (
-    kanbanBaseTasks.filter(t => t.status === TaskStatus.PENDENTE).length > MAX_RENDER_KANBAN ||
-    kanbanBaseTasks.filter(t => t.status === TaskStatus.INICIADA || t.status === TaskStatus.PAUSADA).length > MAX_RENDER_KANBAN ||
-    kanbanBaseTasks.filter(t => t.status === TaskStatus.ATRASADA).length > MAX_RENDER_KANBAN ||
-    kanbanBaseTasks.filter(t => t.status === TaskStatus.CONCLUIDA).length > MAX_RENDER_KANBAN
+    kanbanDefaultPeriodTasks.filter(t => t.status === TaskStatus.PENDENTE).length > MAX_RENDER_KANBAN ||
+    kanbanDefaultPeriodTasks.filter(t => t.status === TaskStatus.INICIADA || t.status === TaskStatus.PAUSADA).length > MAX_RENDER_KANBAN ||
+    kanbanDefaultPeriodTasks.filter(t => t.status === TaskStatus.ATRASADA).length > MAX_RENDER_KANBAN ||
+    kanbanDefaultPeriodTasks.filter(t => t.status === TaskStatus.CONCLUIDA).length > MAX_RENDER_KANBAN
   );
   const kanbanContainerHeight = isKanbanLimitBannerVisible ? 'calc(100vh - 250px)' : 'calc(100vh - 185px)';
   const kanbanCardsMaxHeight = isKanbanLimitBannerVisible ? 'calc(100vh - 325px)' : 'calc(100vh - 260px)';
@@ -4223,7 +4244,9 @@ export const Tasks: React.FC<{
                   onUpdateTag={handleUpdateTaskTag}
                   title="Pendentes"
                   status={TaskStatus.PENDENTE}
-                  tasks={kanbanBaseTasks.filter(t => t.status === TaskStatus.PENDENTE).slice(0, MAX_RENDER_KANBAN)}
+                  tasks={kanbanBaseTasks.filter(t => t.status === TaskStatus.PENDENTE)}
+                  allTasks={kanbanBaseTasks}
+                  maxRender={MAX_RENDER_KANBAN}
                   totalTasks={kanbanBaseTasks.length}
                   percent={kanbanBaseTasks.length > 0 ? Math.round((kanbanBaseTasks.filter(t => t.status === TaskStatus.PENDENTE).length / kanbanBaseTasks.length) * 100) : 0}
                   onEdit={handleEdit}
@@ -4255,7 +4278,9 @@ export const Tasks: React.FC<{
                   onUpdateTag={handleUpdateTaskTag}
                   title="Iniciadas"
                   status={TaskStatus.INICIADA}
-                  tasks={kanbanBaseTasks.filter(t => t.status === TaskStatus.INICIADA || t.status === TaskStatus.PAUSADA).slice(0, MAX_RENDER_KANBAN)}
+                  tasks={kanbanBaseTasks.filter(t => t.status === TaskStatus.INICIADA || t.status === TaskStatus.PAUSADA)}
+                  allTasks={kanbanBaseTasks}
+                  maxRender={MAX_RENDER_KANBAN}
                   totalTasks={kanbanBaseTasks.length}
                   percent={kanbanBaseTasks.length > 0 ? Math.round((kanbanBaseTasks.filter(t => t.status === TaskStatus.INICIADA || t.status === TaskStatus.PAUSADA).length / kanbanBaseTasks.length) * 100) : 0}
                   onEdit={handleEdit}
@@ -4287,7 +4312,9 @@ export const Tasks: React.FC<{
                   onUpdateTag={handleUpdateTaskTag}
                   title="Atrasadas"
                   status={TaskStatus.ATRASADA}
-                  tasks={kanbanBaseTasks.filter(t => t.status === TaskStatus.ATRASADA).slice(0, MAX_RENDER_KANBAN)}
+                  tasks={kanbanBaseTasks.filter(t => t.status === TaskStatus.ATRASADA)}
+                  allTasks={kanbanBaseTasks}
+                  maxRender={MAX_RENDER_KANBAN}
                   totalTasks={kanbanBaseTasks.length}
                   percent={kanbanBaseTasks.length > 0 ? Math.round((kanbanBaseTasks.filter(t => t.status === TaskStatus.ATRASADA).length / kanbanBaseTasks.length) * 100) : 0}
                   onEdit={handleEdit}
@@ -4319,7 +4346,9 @@ export const Tasks: React.FC<{
                   onUpdateTag={handleUpdateTaskTag}
                   title="Concluídas"
                   status={TaskStatus.CONCLUIDA}
-                  tasks={kanbanBaseTasks.filter(t => t.status === TaskStatus.CONCLUIDA).slice(0, MAX_RENDER_KANBAN)}
+                  tasks={kanbanBaseTasks.filter(t => t.status === TaskStatus.CONCLUIDA)}
+                  allTasks={kanbanBaseTasks}
+                  maxRender={MAX_RENDER_KANBAN}
                   totalTasks={kanbanBaseTasks.length}
                   percent={kanbanBaseTasks.length > 0 ? Math.round((kanbanBaseTasks.filter(t => t.status === TaskStatus.CONCLUIDA).length / kanbanBaseTasks.length) * 100) : 0}
                   onEdit={handleEdit}

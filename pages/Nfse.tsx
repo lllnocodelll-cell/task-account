@@ -92,6 +92,8 @@ export const Nfse: React.FC<NfseProps> = ({ userProfile }) => {
               city: c.city || '',
               state: c.state || '',
               tax_regime: currentRegime?.regime || '',
+              tax_regime_start_date: currentRegime?.start_date || null,
+              tax_regime_end_date: currentRegime?.end_date || null,
               annexes: currentRegime?.annexes || [],
               municipal_registration: municipalInsc?.number || '',
               nfse_series: nfseSeriesRow?.series || '',
