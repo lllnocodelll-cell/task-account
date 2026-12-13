@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Receipt, Send, Layers, AlertTriangle, RefreshCw } from 'lucide-react';
+import { Send, Layers, AlertTriangle, RefreshCw, Plus } from 'lucide-react';
 import { supabase } from '../utils/supabaseClient';
 import { useToast } from '../contexts/ToastContext';
 import { Button } from '../components/ui/Button';
 import { NfseEmitterTab } from '../components/nfse/NfseEmitterTab';
 import { NfsePatternsTab } from '../components/nfse/NfsePatternsTab';
 import { NfsePatternFormModal } from '../components/nfse/NfsePatternFormModal';
+import { NfseLucideIcon } from '../components/nfse/NfseLucideIcon';
 import { NfseClientOption, NfseInvoice, NfsePattern } from '../components/nfse/nfseTypes';
 import {
   deleteNfsePattern,
@@ -35,6 +36,8 @@ export const Nfse: React.FC<NfseProps> = ({ userProfile }) => {
 
   const [isPatternModalOpen, setIsPatternModalOpen] = useState(false);
   const [editingPattern, setEditingPattern] = useState<NfsePattern | null>(null);
+  const [isEmitterFormOpen, setIsEmitterFormOpen] = useState(false);
+  const [openSelectEmitterSignal, setOpenSelectEmitterSignal] = useState(0);
 
   const orgId = userProfile?.org_id || userProfile?.id || '';
   const userId = userProfile?.id || '';
@@ -174,13 +177,29 @@ export const Nfse: React.FC<NfseProps> = ({ userProfile }) => {
     setInvoices((prev) => prev.filter((inv) => inv.id !== invoiceId));
   };
 
+  const handleClickHeaderEmitNew = () => {
+    if (patterns.length === 0) {
+      addToast(
+        'warning',
+        'Nenhum padrão cadastrado',
+        'Cadastre ao menos um Padrão NFS-e antes de iniciar uma emissão.'
+      );
+      setActiveTab('padroes');
+      return;
+    }
+    if (activeTab !== 'emissor') {
+      setActiveTab('emissor');
+    }
+    setOpenSelectEmitterSignal((prev) => prev + 1);
+  };
+
   return (
     <div className="space-y-6">
       {/* Cabeçalho padronizado */}
       <div className="flex flex-col md:flex-row justify-between md:items-center gap-4">
         <div className="flex items-center gap-3">
-          <div className="p-2 bg-slate-50 dark:bg-slate-800/50 glass-control-pill border border-slate-100 dark:border-slate-700/50 rounded-lg flex-shrink-0 shadow-sm">
-            <Receipt size={18} className="text-indigo-500 dark:text-indigo-400" />
+          <div className="px-2.5 py-2 bg-slate-50 dark:bg-slate-800/50 glass-control-pill border border-slate-100 dark:border-slate-700/50 rounded-lg flex items-center justify-center flex-shrink-0 shadow-sm">
+            <NfseLucideIcon size={20} />
           </div>
           <div className="flex flex-col">
             <h1 className="text-xs sm:text-sm font-black text-slate-500 dark:text-slate-400 tracking-[0.3em] uppercase leading-none">
@@ -190,35 +209,51 @@ export const Nfse: React.FC<NfseProps> = ({ userProfile }) => {
           </div>
         </div>
 
-        {/* Alternador das 2 abas principais: Emissor | Padrões NFS-e */}
-        <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/70 glass-chat-tab-bar self-start md:self-auto">
-          <button
-            type="button"
-            onClick={() => setActiveTab('emissor')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-              activeTab === 'emissor'
-                ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm glass-chat-tab-active'
-                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <Send size={14} />
-            <span>Emissor</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('padroes')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-              activeTab === 'padroes'
-                ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm glass-chat-tab-active'
-                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <Layers size={14} />
-            <span>Padrões NFS-e</span>
-            <span className="px-1.5 py-0.2 rounded-full text-[10px] font-black bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300">
-              {patterns.length}
-            </span>
-          </button>
+        {/* Ações do cabeçalho: Botão Emitir Nova NFS-e + Alternador Emissor | Padrões NFS-e */}
+        <div className="flex flex-wrap items-center gap-3 self-start md:self-auto">
+          {!isEmitterFormOpen && (
+            <Button
+              size="sm"
+              onClick={handleClickHeaderEmitNew}
+              icon={<Plus size={15} />}
+              className="h-10 px-4 shadow-sm"
+            >
+              Emitir Nova NFS-e
+            </Button>
+          )}
+          <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/70 glass-chat-tab-bar">
+            <button
+              type="button"
+              onClick={() => setActiveTab('emissor')}
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                activeTab === 'emissor'
+                  ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm glass-chat-tab-active'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Send size={14} />
+              <span>Emissor</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('padroes');
+                setIsEmitterFormOpen(false);
+                setOpenSelectEmitterSignal(0);
+              }}
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                activeTab === 'padroes'
+                  ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm glass-chat-tab-active'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Layers size={14} />
+              <span>Padrões NFS-e</span>
+              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-black bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300">
+                {patterns.length}
+              </span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -248,6 +283,8 @@ export const Nfse: React.FC<NfseProps> = ({ userProfile }) => {
           patterns={patterns}
           invoices={invoices}
           loading={loading}
+          openSelectEmitterSignal={openSelectEmitterSignal}
+          onEmitterFormOpenChange={setIsEmitterFormOpen}
           onGoToPatterns={() => setActiveTab('padroes')}
           onInvoiceCreated={loadModuleData}
           onInvoiceCancelled={handleInvoiceCancelled}

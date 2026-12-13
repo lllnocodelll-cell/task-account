@@ -18,6 +18,7 @@ Este diretório centraliza o versionamento oficial do layout da **Declaração d
 | **Anexo VII (Tabela `cIndOp` IBS/CBS)** | `v1.03.00 NT 009` — `anexovii-indop_ibscbs_v1-03-00-nt009.xlsx` (28 códigos `cIndOp` NFS-e) |
 | **Anexo VIII (Correlação LC 116 × NBS × IBS/CBS)** | `v01.02.00` (26/10/2026) — `anexo_viii-tabela-correlacao-v01-02-00-20261026.xlsx` (204 subitens correlacionados + 36 `cClassTrib`) |
 | **Catálogo Gerado no Frontend** | `components/nfse/nfseNationalCatalog.ts` (regenerar via `node docs/nfse/sefin-layout/scripts/generate_catalog.mjs`) |
+| **Monitor Automático Sefin** | Edge Function `nfse-sefin-monitor` agendada via `pg_cron` (`0 3 * * *` — diariamente às 00:00 BRT) com alerta em `public.notifications` |
 
 ---
 

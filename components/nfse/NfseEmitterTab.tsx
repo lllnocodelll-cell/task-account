@@ -39,6 +39,7 @@ import { TAX_REGIME_LABELS } from '../../types';
 import { useToast } from '../../contexts/ToastContext';
 import { NfseNumericInput } from './NfseNumericInput';
 import { NfseEmissionTagChips } from './NfseDescriptionTagEditor';
+import { NFSE_FILTER_INPUT_CLASS, NfseTableColumnFilter } from './NfseTableColumnFilter';
 import {
   EXPORT_MODE_OPTIONS,
   ISSQN_NATURE_OPTIONS,
@@ -85,6 +86,8 @@ interface NfseEmitterTabProps {
   patterns: NfsePattern[];
   invoices: NfseInvoice[];
   loading: boolean;
+  openSelectEmitterSignal?: number;
+  onEmitterFormOpenChange?: (isOpen: boolean) => void;
   onGoToPatterns: () => void;
   onInvoiceCreated: () => Promise<void>;
   onInvoiceCancelled: (invoiceId: string, reason: string) => void;
@@ -152,6 +155,80 @@ const STATUS_BADGE_MAP: Record<NfseInvoiceStatus, { label: string; className: st
   },
 };
 
+interface NfseTableFilters {
+  numberOrDps: string;
+  environment: '' | 'producao' | 'homologacao';
+  emitterName: string;
+  emitterCnpj: string;
+  recipientName: string;
+  recipientDocument: string;
+  competence: string;
+  competenceFrom: string;
+  competenceTo: string;
+  issueDateFrom: string;
+  issueDateTo: string;
+  grossMin: number | null;
+  grossMax: number | null;
+  netMin: number | null;
+  netMax: number | null;
+  statuses: string[];
+}
+
+const EMPTY_NFSE_TABLE_FILTERS: NfseTableFilters = {
+  numberOrDps: '',
+  environment: '',
+  emitterName: '',
+  emitterCnpj: '',
+  recipientName: '',
+  recipientDocument: '',
+  competence: '',
+  competenceFrom: '',
+  competenceTo: '',
+  issueDateFrom: '',
+  issueDateTo: '',
+  grossMin: null,
+  grossMax: null,
+  netMin: null,
+  netMax: null,
+  statuses: [],
+};
+
+const normalizeCompetenceToYm = (raw?: string | null): string => {
+  const val = String(raw || '').trim();
+  if (/^\d{4}-\d{2}$/.test(val)) return val;
+  const brMatch = val.match(/^(\d{2})\/(\d{4})$/);
+  if (brMatch) return `${brMatch[2]}-${brMatch[1]}`;
+  return val;
+};
+
+const STATUS_FILTER_OPTIONS = [
+  {
+    value: 'autorizada',
+    label: 'Autorizada',
+    activeClass: 'bg-emerald-500/10 border-emerald-300 dark:border-emerald-500/40 text-emerald-700 dark:text-emerald-400',
+  },
+  {
+    value: 'rascunho',
+    label: 'Rascunho',
+    activeClass: 'bg-slate-500/10 border-slate-300 dark:border-slate-500/40 text-slate-700 dark:text-slate-300',
+  },
+  {
+    value: 'processando',
+    label: 'Processando',
+    activeClass: 'bg-amber-500/10 border-amber-300 dark:border-amber-500/40 text-amber-700 dark:text-amber-400',
+  },
+  {
+    value: 'rejeitada',
+    label: 'Rejeitada',
+    activeClass: 'bg-rose-500/10 border-rose-300 dark:border-rose-500/40 text-rose-700 dark:text-rose-400',
+  },
+  {
+    value: 'cancelada',
+    label: 'Cancelada',
+    activeClass: 'bg-rose-500/10 border-rose-300 dark:border-rose-500/40 text-rose-700 dark:text-rose-400',
+  },
+] as const;
+
 export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
   orgId,
   userId,
@@ -159,6 +236,8 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
   patterns,
   invoices,
   loading,
+  openSelectEmitterSignal = 0,
+  onEmitterFormOpenChange,
   onGoToPatterns,
   onInvoiceCreated,
   onInvoiceCancelled,
@@ -166,8 +245,10 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
 }) => {
   const { addToast } = useToast();
   const emitterTopRef = useRef<HTMLDivElement>(null);
+  const lastHandledSignalRef = useRef(0);
 
   const [isEmitterFormOpen, setIsEmitterFormOpen] = useState(false);
+  const [isSelectEmitterModalOpen, setIsSelectEmitterModalOpen] = useState(false);
   const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
   const [selectedPatternId, setSelectedPatternId] = useState<string>('');
   const [recipientMode, setRecipientMode] = useState<'linked' | 'manual'>('linked');
@@ -192,6 +273,7 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
   const [showManualAddress, setShowManualAddress] = useState(false);
   const [isSearchingManualCnpj, setIsSearchingManualCnpj] = useState(false);
   const [isSearchingManualCep, setIsSearchingManualCep] = useState(false);
+  const [transmittingInvoiceId, setTransmittingInvoiceId] = useState<string | null>(null);
 
   // Campos do Tomador e Flags da Operação (preenchidos do padrão e editáveis na nota)
   const [overrideRecipientName, setOverrideRecipientName] = useState('');
@@ -263,7 +345,8 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
 
   // Filtros da Tabela de Notas
   const [tableSearch, setTableSearch] = useState('');
-  const [tableStatusFilter, setTableStatusFilter] = useState<string>('');
+  const [tableFilters, setTableFilters] = useState<NfseTableFilters>(EMPTY_NFSE_TABLE_FILTERS);
+  const [competenceRangeMode, setCompetenceRangeMode] = useState(false);
 
   const selectedPattern = useMemo(
     () => patterns.find((p) => p.id === selectedPatternId) || null,
@@ -461,6 +544,17 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
     setShowAdvancedTaxes(true);
   };
 
+  useEffect(() => {
+    onEmitterFormOpenChange?.(isEmitterFormOpen);
+  }, [isEmitterFormOpen, onEmitterFormOpenChange]);
+
+  useEffect(() => {
+    if (openSelectEmitterSignal > 0 && openSelectEmitterSignal !== lastHandledSignalRef.current) {
+      lastHandledSignalRef.current = openSelectEmitterSignal;
+      setIsSelectEmitterModalOpen(true);
+    }
+  }, [openSelectEmitterSignal]);
+
   const handleStartEmission = () => {
     if (!selectedPattern) {
       addToast('warning', 'Selecione o Prestador', 'Escolha o Prestador antes de iniciar a emissão.');
@@ -497,6 +591,7 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
       setDescriptionTouched(false);
     }
 
+    setIsSelectEmitterModalOpen(false);
     setIsEmitterFormOpen(true);
     emitterTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
@@ -665,6 +760,48 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
       snapshot: null,
     };
   }, [recipientMode, selectedRecipient, overrideRecipientName, manualRecipientName, manualRecipientDoc, manualRecipientDocType]);
+
+  const formatSefinErrorMessage = (rawError?: string | null): string => {
+    const msg = String(rawError || '').trim();
+    if (/OfflineRevocation|RevocationStatusUnknown|revocation server was offline/i.test(msg)) {
+      return 'Instabilidade temporária no servidor de validação de certificados da Receita Federal (ICP-Brasil / LCR offline). Seu certificado está normal; aguarde alguns minutos e clique em Reenviar NFS-e.';
+    }
+    return msg || 'A Sefin Nacional rejeitou a DPS. Verifique os detalhes na tabela.';
+  };
+
+  const handleQuickTransmitInvoice = async (inv: NfseInvoice) => {
+    if (transmittingInvoiceId) return;
+    const isRetry = inv.status === 'rejeitada';
+    try {
+      setTransmittingInvoiceId(inv.id);
+      const sefinResult = await transmitNfseToSefin({
+        invoiceId: inv.id,
+        orgId,
+      });
+      await onInvoiceCreated();
+
+      if (sefinResult.ok) {
+        addToast(
+          'success',
+          `NFS-e #${sefinResult.nfse_number || ''} autorizada`,
+          isRetry
+            ? 'Nota retransmitida e autorizada na Sefin Nacional com sucesso.'
+            : 'Nota enviada e autorizada na Sefin Nacional com sucesso.'
+        );
+      } else {
+        addToast('error', 'Rejeição Sefin Nacional', formatSefinErrorMessage(sefinResult.error));
+      }
+    } catch (err: any) {
+      await onInvoiceCreated();
+      addToast(
+        'error',
+        isRetry ? 'Falha ao reenviar NFS-e' : 'Falha ao enviar NFS-e',
+        formatSefinErrorMessage(err?.message || 'Não foi possível contatar a Sefin Nacional.')
+      );
+    } finally {
+      setTransmittingInvoiceId(null);
+    }
+  };
 
   const handleSearchManualCep = async (cepOverride?: string) => {
     if (manualRecipientDocType !== 'CPF') return;
@@ -1094,7 +1231,7 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
             addToast(
               'error',
               'Rejeição Sefin Nacional',
-              sefinResult.error || 'A Sefin Nacional rejeitou a DPS. Verifique os detalhes na tabela.'
+              formatSefinErrorMessage(sefinResult.error)
             );
           }
           return;
@@ -1237,100 +1374,190 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
     }
   };
 
+  const updateTableFilter = <K extends keyof NfseTableFilters>(key: K, value: NfseTableFilters[K]) => {
+    setTableFilters((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const toggleTableStatusFilter = (statusValue: string) => {
+    setTableFilters((prev) => {
+      const exists = prev.statuses.includes(statusValue);
+      return {
+        ...prev,
+        statuses: exists
+          ? prev.statuses.filter((s) => s !== statusValue)
+          : [...prev.statuses, statusValue],
+      };
+    });
+  };
+
+  const resetAllTableFilters = () => {
+    setTableSearch('');
+    setTableFilters(EMPTY_NFSE_TABLE_FILTERS);
+  };
+
+  const uniqueEmitterNames = useMemo(() => {
+    const set = new Set<string>();
+    invoices.forEach((inv) => {
+      if (inv.emitter_name) set.add(inv.emitter_name);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }, [invoices]);
+
+  const totalActiveTableFilters = useMemo(() => {
+    let count = 0;
+    if (tableSearch.trim()) count++;
+    if (tableFilters.numberOrDps.trim()) count++;
+    if (tableFilters.environment) count++;
+    if (tableFilters.emitterName.trim()) count++;
+    if (tableFilters.emitterCnpj.trim()) count++;
+    if (tableFilters.recipientName.trim()) count++;
+    if (tableFilters.recipientDocument.trim()) count++;
+    if (tableFilters.competence || tableFilters.competenceFrom || tableFilters.competenceTo) count++;
+    if (tableFilters.issueDateFrom || tableFilters.issueDateTo) count++;
+    if (tableFilters.grossMin !== null || tableFilters.grossMax !== null) count++;
+    if (tableFilters.netMin !== null || tableFilters.netMax !== null) count++;
+    if (tableFilters.statuses.length > 0) count += tableFilters.statuses.length;
+    return count;
+  }, [tableSearch, tableFilters]);
+
   const filteredInvoices = useMemo(() => {
     const term = tableSearch.trim().toLowerCase();
+    const termDigits = term.replace(/\D/g, '');
+    const numFilter = tableFilters.numberOrDps.trim().toLowerCase();
+    const emitterNameFilter = tableFilters.emitterName.trim().toLowerCase();
+    const emitterCnpjDigits = tableFilters.emitterCnpj.replace(/\D/g, '');
+    const recipientNameFilter = tableFilters.recipientName.trim().toLowerCase();
+    const recipientDocRaw = tableFilters.recipientDocument.trim().toLowerCase();
+    const recipientDocDigits = recipientDocRaw.replace(/\D/g, '');
+
     return invoices.filter((inv) => {
-      if (tableStatusFilter && inv.status !== tableStatusFilter) return false;
+      if (tableFilters.statuses.length > 0 && !tableFilters.statuses.includes(inv.status)) {
+        return false;
+      }
+
+      if (tableFilters.environment && inv.environment !== tableFilters.environment) {
+        return false;
+      }
+
+      if (numFilter) {
+        const nfseNum = String(inv.nfse_number || 'rascunho').toLowerCase();
+        const dpsRef = `${inv.dps_series || ''}/${inv.dps_number ?? ''}`.toLowerCase();
+        const dpsOnly = String(inv.dps_number ?? '').toLowerCase();
+        if (!nfseNum.includes(numFilter) && !dpsRef.includes(numFilter) && !dpsOnly.includes(numFilter)) {
+          return false;
+        }
+      }
+
+      if (emitterNameFilter && !inv.emitter_name.toLowerCase().includes(emitterNameFilter)) {
+        return false;
+      }
+
+      if (emitterCnpjDigits && !inv.emitter_cnpj.replace(/\D/g, '').includes(emitterCnpjDigits)) {
+        return false;
+      }
+
+      if (recipientNameFilter && !inv.recipient_name.toLowerCase().includes(recipientNameFilter)) {
+        return false;
+      }
+
+      if (recipientDocRaw) {
+        const invDoc = (inv.recipient_document || '').toLowerCase();
+        const invDocDigits = invDoc.replace(/\D/g, '');
+        const matchRaw = invDoc.includes(recipientDocRaw);
+        const matchDigits = recipientDocDigits ? invDocDigits.includes(recipientDocDigits) : false;
+        if (!matchRaw && !matchDigits) return false;
+      }
+
+      const invCompYm = normalizeCompetenceToYm(inv.competence);
+      if (!competenceRangeMode) {
+        if (tableFilters.competence && invCompYm !== tableFilters.competence) return false;
+      } else {
+        if (tableFilters.competenceFrom && (!invCompYm || invCompYm < tableFilters.competenceFrom)) return false;
+        if (tableFilters.competenceTo && (!invCompYm || invCompYm > tableFilters.competenceTo)) return false;
+      }
+
+      if (tableFilters.issueDateFrom && (!inv.issue_date || inv.issue_date < tableFilters.issueDateFrom)) {
+        return false;
+      }
+      if (tableFilters.issueDateTo && (!inv.issue_date || inv.issue_date > tableFilters.issueDateTo)) {
+        return false;
+      }
+
+      const grossVal = Number(inv.gross_amount) || 0;
+      if (tableFilters.grossMin !== null && grossVal < tableFilters.grossMin) return false;
+      if (tableFilters.grossMax !== null && grossVal > tableFilters.grossMax) return false;
+
+      const netVal = Number(inv.net_amount) || 0;
+      if (tableFilters.netMin !== null && netVal < tableFilters.netMin) return false;
+      if (tableFilters.netMax !== null && netVal > tableFilters.netMax) return false;
+
       if (!term) return true;
       return (
         inv.emitter_name.toLowerCase().includes(term) ||
         inv.recipient_name.toLowerCase().includes(term) ||
-        inv.emitter_cnpj.includes(term.replace(/\D/g, '')) ||
-        inv.recipient_document.includes(term.replace(/\D/g, '')) ||
-        (inv.nfse_number || '').includes(term)
+        (termDigits.length > 0 && inv.emitter_cnpj.replace(/\D/g, '').includes(termDigits)) ||
+        (termDigits.length > 0 && inv.recipient_document.replace(/\D/g, '').includes(termDigits)) ||
+        inv.recipient_document.toLowerCase().includes(term) ||
+        (inv.nfse_number || '').toLowerCase().includes(term) ||
+        String(inv.dps_number ?? '').includes(term)
       );
     });
-  }, [invoices, tableSearch, tableStatusFilter]);
+  }, [invoices, tableSearch, tableFilters, competenceRangeMode]);
 
   return (
     <div ref={emitterTopRef} className="space-y-6">
-      {/* BLOCO 1: SELEÇÃO DE PRESTADOR OU FORMULÁRIO TRAVADO DE EMISSÃO */}
-      <Card
-        title={
-          !isEmitterFormOpen
-            ? 'Emissor de NFS-e'
-            : editingDraftId
-              ? 'Editando Rascunho de NFS-e'
-              : 'Nova Emissão de NFS-e'
-        }
-        action={
-          isEmitterFormOpen && selectedPattern ? (
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span
-                className={`px-2.5 py-1 rounded-full font-bold uppercase text-[10px] border ${
-                  selectedPattern.environment === 'producao'
-                    ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30'
-                    : 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/30'
-                }`}
-              >
-                {selectedPattern.environment === 'producao' ? 'Produção' : 'Homologação'}
-              </span>
-              <span className="px-2.5 py-1 rounded-full font-mono text-[11px] bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 glass-control-pill">
-                DPS {selectedPattern.dps_series}/{selectedPattern.dps_next_number}
-              </span>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={handleCancelEmissionProcess}
-                icon={<X size={14} />}
-                className="text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 glass-control-pill"
-              >
-                Cancelar Processo
-              </Button>
+      {/* Aviso compacto apenas quando não há nenhum Padrão NFS-e cadastrado */}
+      {!loading && patterns.length === 0 && !isEmitterFormOpen && (
+        <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 glass-card-inset flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="p-2 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 shrink-0">
+              <Building2 size={18} />
             </div>
-          ) : undefined
-        }
-      >
-        {patterns.length === 0 ? (
-          <div className="py-8 text-center space-y-3">
-            <Building2 size={28} className="text-slate-400 mx-auto" />
             <div>
-              <p className="text-sm font-bold text-slate-800 dark:text-slate-100">
+              <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
                 Cadastre um Padrão NFS-e antes de emitir
               </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto mt-1">
-                Os padrões garantem a trava de segurança por Prestador, pré-preenchem os serviços e carregam os tomadores com poucos cliques.
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                Os padrões garantem a trava de segurança por Prestador, pré-preenchem os serviços e carregam os tomadores automaticamente.
               </p>
             </div>
-            <Button onClick={onGoToPatterns} icon={<Plus size={16} />}>
-              Ir para Padrões NFS-e
-            </Button>
           </div>
-        ) : !isEmitterFormOpen ? (
-          <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 glass-card-inset flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-            <div className="flex-1 max-w-2xl">
-              <SearchableSelect
-                label="Selecione o Prestador (Emitente) para iniciar a emissão *"
-                placeholder="Escolha o cliente prestador com padrão configurado..."
-                value={selectedPatternId}
-                onChange={(val) => setSelectedPatternId(val)}
-                triggerClassName="glass-chat-field"
-                options={patterns.map((p) => ({
-                  value: p.id,
-                  label: `${p.emitter_company_name} (${formatCpfCnpjDisplay(p.emitter_cnpj)})`,
-                }))}
-              />
-            </div>
-            <Button
-              disabled={!selectedPattern}
-              onClick={handleStartEmission}
-              icon={<Plus size={16} />}
+          <Button size="sm" onClick={onGoToPatterns} icon={<Plus size={14} />} className="shrink-0">
+            Ir para Padrões NFS-e
+          </Button>
+        </div>
+      )}
+
+      {/* BLOCO 1: FORMULÁRIO TRAVADO DE EMISSÃO (exibido apenas durante preenchimento / edição) */}
+      {isEmitterFormOpen && selectedPattern && (
+      <Card
+        title={editingDraftId ? 'Editando Rascunho de NFS-e' : 'Nova Emissão de NFS-e'}
+        action={
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span
+              className={`px-2.5 py-1 rounded-full font-bold uppercase text-[10px] border ${
+                selectedPattern.environment === 'producao'
+                  ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30'
+                  : 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/30'
+              }`}
             >
-              Emitir Nova NFS-e
+              {selectedPattern.environment === 'producao' ? 'Produção' : 'Homologação'}
+            </span>
+            <span className="px-2.5 py-1 rounded-full font-mono text-[11px] bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 glass-control-pill">
+              DPS {selectedPattern.dps_series}/{selectedPattern.dps_next_number}
+            </span>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={handleCancelEmissionProcess}
+              icon={<X size={14} />}
+              className="text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 glass-control-pill"
+            >
+              Cancelar Processo
             </Button>
           </div>
-        ) : (
-          selectedPattern && (
+        }
+      >
             <div className="space-y-5">
               {/* 1. PRESTADOR TRAVADO (Somente leitura após abrir o processo) */}
               <div className="p-4 rounded-xl bg-slate-50/90 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3">
@@ -2591,70 +2818,552 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                   </div>
                 </div>
               </div>
-          )
-        )}
       </Card>
+      )}
 
-      {/* BLOCO 2: TABELA DE NOTAS EMITIDAS / RASCUNHOS (oculta durante o preenchimento) */}
+      {/* BLOCO 2: TABELA DE NOTAS EMITIDAS / RASCUNHOS (estilo flutuante padrão Tarefas, oculta durante preenchimento) */}
       {!isEmitterFormOpen && (
-      <Card
-        title="Notas Fiscais Emitidas & Rascunhos"
-        action={
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-            <div className="w-full sm:w-56">
-              <Input
-                placeholder="Buscar tomador, CNPJ, nota..."
-                value={tableSearch}
-                onChange={(e) => setTableSearch(e.target.value)}
-                icon={<Search size={14} />}
-                className="!h-8 text-xs glass-chat-field"
-              />
+        <div className="space-y-3 bg-transparent border-0 shadow-none">
+          {/* Barra superior da relação de notas */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-1">
+            <div className="flex items-center gap-2.5">
+              <h2 className="text-sm font-bold text-slate-800 dark:text-slate-100">
+                Notas Fiscais Emitidas &amp; Rascunhos
+              </h2>
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums px-2 py-0.5 rounded-full bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-700/70 glass-control-pill">
+                {filteredInvoices.length} de {invoices.length}
+              </span>
             </div>
-            <div className="w-full sm:w-44">
-              <Select
-                className="!h-8 !text-xs glass-chat-field"
-                value={tableStatusFilter}
-                onChange={(e) => setTableStatusFilter(e.target.value)}
-                options={[
-                  { value: '', label: 'Todos os Status' },
-                  { value: 'autorizada', label: 'Autorizada' },
-                  { value: 'rascunho', label: 'Rascunho' },
-                  { value: 'processando', label: 'Processando' },
-                  { value: 'rejeitada', label: 'Rejeitada' },
-                  { value: 'cancelada', label: 'Cancelada' },
-                ]}
-              />
+
+            <div className="flex flex-wrap items-center gap-2">
+              {totalActiveTableFilters > 0 && (
+                <Tooltip content="Limpar todos os filtros ativos da tabela" position="top">
+                  <button
+                    type="button"
+                    onClick={resetAllTableFilters}
+                    className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg text-[11px] font-bold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-500/10 border border-rose-200/80 dark:border-rose-500/30 hover:bg-rose-100 dark:hover:bg-rose-500/20 transition-colors cursor-pointer"
+                  >
+                    <X size={12} />
+                    <span>Limpar filtros ({totalActiveTableFilters})</span>
+                  </button>
+                </Tooltip>
+              )}
+              <div className="w-full sm:w-64">
+                <Input
+                  placeholder="Buscar tomador, CNPJ, nota..."
+                  value={tableSearch}
+                  onChange={(e) => setTableSearch(e.target.value)}
+                  icon={<Search size={14} />}
+                  className="!h-8 text-xs glass-chat-field"
+                />
+              </div>
             </div>
           </div>
-        }
-      >
-        {loading ? (
-          <p className="text-xs text-slate-500 dark:text-slate-400 py-8 text-center">Carregando notas fiscais...</p>
-        ) : filteredInvoices.length === 0 ? (
-          <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
-            Nenhuma NFS-e encontrada para os filtros atuais.
-          </div>
-        ) : (
-          <div className="overflow-x-auto custom-scrollbar">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 text-[10px] font-black uppercase tracking-wider text-slate-400">
-                  <th className="py-3 px-3">NFS-e / DPS</th>
-                  <th className="py-3 px-3">Prestador</th>
-                  <th className="py-3 px-3">Tomador</th>
-                  <th className="py-3 px-3">Competência</th>
-                  <th className="py-3 px-3 text-right">Bruto</th>
-                  <th className="py-3 px-3 text-right">Líquido</th>
-                  <th className="py-3 px-3">Status</th>
-                  <th className="py-3 px-3 text-right">Ações</th>
+
+          {loading ? (
+            <div className="px-6 py-12 text-center text-xs text-slate-500 dark:text-slate-400 rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-900 glass-table-empty shadow-sm">
+              Carregando notas fiscais...
+            </div>
+          ) : invoices.length === 0 ? (
+            <div className="px-6 py-12 text-center text-xs text-slate-500 dark:text-slate-400 rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-900 glass-table-empty shadow-sm">
+              Nenhuma NFS-e registrada ainda. Clique em <strong>Emitir Nova NFS-e</strong> no cabeçalho para começar.
+            </div>
+          ) : (
+            <div className="overflow-x-auto custom-scrollbar pb-4">
+              <table className="w-full text-left border-separate border-spacing-y-2">
+                <thead className="bg-slate-50/90 dark:bg-slate-900/90 backdrop-blur-md glass-table-head text-slate-800 dark:text-slate-100 uppercase font-medium text-xs sticky top-0 z-[40] shadow-sm">
+                  <tr>
+                    {/* == NFS-e / DPS == */}
+                    {(() => {
+                      const numCount = [tableFilters.numberOrDps.trim(), tableFilters.environment].filter(Boolean).length;
+                      const numActive = numCount > 0;
+                      return (
+                        <th className={`px-4 py-3.5 align-middle whitespace-nowrap rounded-tl-2xl border-t-[3px] border-l border-slate-300/90 dark:border-slate-800 border-t-slate-400 dark:border-t-slate-600 ${numActive ? 'relative z-50' : 'relative z-10'}`}>
+                          <div className="flex items-center justify-between gap-2 h-6">
+                            <span className="truncate text-[10px] font-black text-slate-700 dark:text-slate-200 uppercase tracking-[0.1em]">NFS-e / DPS</span>
+                          <NfseTableColumnFilter label="NFS-e / DPS" isActive={numActive} activeCount={numCount} widthClass="w-64" widthPx={256}>
+                            <div>
+                              <label className="block text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-1">
+                                Número NFS-e ou DPS
+                              </label>
+                              <input
+                                type="text"
+                                placeholder="Ex.: 12, 1/5, rascunho..."
+                                className={NFSE_FILTER_INPUT_CLASS}
+                                value={tableFilters.numberOrDps}
+                                onChange={(e) => updateTableFilter('numberOrDps', e.target.value)}
+                                autoFocus
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-1">
+                                Ambiente
+                              </label>
+                              <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800/80 glass-chat-tab-bar">
+                                {(
+                                  [
+                                    { value: '', label: 'Todos' },
+                                    { value: 'producao', label: 'PROD' },
+                                    { value: 'homologacao', label: 'HOM' },
+                                  ] as const
+                                ).map((env) => (
+                                  <button
+                                    key={env.label}
+                                    type="button"
+                                    onClick={() => updateTableFilter('environment', env.value)}
+                                    className={`text-[10px] font-bold py-1.5 rounded-md transition-all cursor-pointer ${
+                                      tableFilters.environment === env.value
+                                        ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm glass-chat-tab-active'
+                                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                                    }`}
+                                  >
+                                    {env.label}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                            {numActive && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  updateTableFilter('numberOrDps', '');
+                                  updateTableFilter('environment', '');
+                                }}
+                                className="w-full text-center text-[10px] font-semibold text-rose-500 dark:text-rose-400 hover:text-rose-700 pt-1 cursor-pointer"
+                              >
+                                Limpar filtros
+                              </button>
+                            )}
+                          </NfseTableColumnFilter>
+                        </div>
+                      </th>
+                    );
+                  })()}
+
+                  {/* == PRESTADOR == */}
+                  {(() => {
+                    const emitterCount = [tableFilters.emitterName.trim(), tableFilters.emitterCnpj.trim()].filter(Boolean).length;
+                    const emitterActive = emitterCount > 0;
+                    return (
+                      <th className={`px-4 py-3.5 align-middle whitespace-nowrap border-t-[3px] border-slate-300/90 dark:border-slate-800 border-t-slate-400 dark:border-t-slate-600 ${emitterActive ? 'relative z-50' : 'relative z-10'}`}>
+                        <div className="flex items-center justify-between gap-2 h-6">
+                          <span className="truncate text-[10px] font-black text-slate-700 dark:text-slate-200 uppercase tracking-[0.1em]">Prestador</span>
+                          <NfseTableColumnFilter label="Prestador" isActive={emitterActive} activeCount={emitterCount}>
+                            <div>
+                              <label className="block text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-1">
+                                Razão Social / Nome
+                              </label>
+                              <input
+                                type="text"
+                                placeholder="Buscar prestador..."
+                                className={NFSE_FILTER_INPUT_CLASS}
+                                value={tableFilters.emitterName}
+                                onChange={(e) => updateTableFilter('emitterName', e.target.value)}
+                                autoFocus
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-1">
+                                CNPJ do Prestador
+                              </label>
+                              <input
+                                type="text"
+                                placeholder="Digite o CNPJ..."
+                                className={NFSE_FILTER_INPUT_CLASS}
+                                value={tableFilters.emitterCnpj}
+                                onChange={(e) => updateTableFilter('emitterCnpj', e.target.value)}
+                              />
+                            </div>
+                            {uniqueEmitterNames.length > 1 && (
+                              <div>
+                                <label className="block text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-1">
+                                  Seleção rápida
+                                </label>
+                                <div className="max-h-32 overflow-y-auto custom-scrollbar space-y-1">
+                                  {uniqueEmitterNames.map((name) => {
+                                    const selected = tableFilters.emitterName.toLowerCase() === name.toLowerCase();
+                                    return (
+                                      <button
+                                        key={name}
+                                        type="button"
+                                        onClick={() => updateTableFilter('emitterName', selected ? '' : name)}
+                                        className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-medium truncate transition-colors cursor-pointer ${
+                                          selected
+                                            ? 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 font-semibold'
+                                            : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                        }`}
+                                      >
+                                        {name}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
+                            {emitterActive && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  updateTableFilter('emitterName', '');
+                                  updateTableFilter('emitterCnpj', '');
+                                }}
+                                className="w-full text-center text-[10px] font-semibold text-rose-500 dark:text-rose-400 hover:text-rose-700 pt-1 cursor-pointer"
+                              >
+                                Limpar filtros
+                              </button>
+                            )}
+                          </NfseTableColumnFilter>
+                        </div>
+                      </th>
+                    );
+                  })()}
+
+                  {/* == TOMADOR == */}
+                  {(() => {
+                    const recCount = [tableFilters.recipientName.trim(), tableFilters.recipientDocument.trim()].filter(Boolean).length;
+                    const recActive = recCount > 0;
+                    return (
+                      <th className={`px-4 py-3.5 align-middle whitespace-nowrap border-t-[3px] border-slate-300/90 dark:border-slate-800 border-t-slate-400 dark:border-t-slate-600 ${recActive ? 'relative z-50' : 'relative z-10'}`}>
+                        <div className="flex items-center justify-between gap-2 h-6">
+                          <span className="truncate text-[10px] font-black text-slate-700 dark:text-slate-200 uppercase tracking-[0.1em]">Tomador</span>
+                          <NfseTableColumnFilter label="Tomador" isActive={recActive} activeCount={recCount}>
+                            <div>
+                              <label className="block text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-1">
+                                Razão Social / Nome
+                              </label>
+                              <input
+                                type="text"
+                                placeholder="Buscar tomador..."
+                                className={NFSE_FILTER_INPUT_CLASS}
+                                value={tableFilters.recipientName}
+                                onChange={(e) => updateTableFilter('recipientName', e.target.value)}
+                                autoFocus
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-1">
+                                CNPJ / CPF / NIF
+                              </label>
+                              <input
+                                type="text"
+                                placeholder="Digite o documento..."
+                                className={NFSE_FILTER_INPUT_CLASS}
+                                value={tableFilters.recipientDocument}
+                                onChange={(e) => updateTableFilter('recipientDocument', e.target.value)}
+                              />
+                            </div>
+                            {recActive && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  updateTableFilter('recipientName', '');
+                                  updateTableFilter('recipientDocument', '');
+                                }}
+                                className="w-full text-center text-[10px] font-semibold text-rose-500 dark:text-rose-400 hover:text-rose-700 pt-1 cursor-pointer"
+                              >
+                                Limpar filtros
+                              </button>
+                            )}
+                          </NfseTableColumnFilter>
+                        </div>
+                      </th>
+                    );
+                  })()}
+
+                  {/* == COMPETÊNCIA / EMISSÃO == */}
+                  {(() => {
+                    const hasComp = competenceRangeMode
+                      ? Boolean(tableFilters.competenceFrom || tableFilters.competenceTo)
+                      : Boolean(tableFilters.competence);
+                    const hasIssue = Boolean(tableFilters.issueDateFrom || tableFilters.issueDateTo);
+                    const periodCount = [hasComp, hasIssue].filter(Boolean).length;
+                    const periodActive = periodCount > 0;
+                    return (
+                      <th className={`px-4 py-3.5 align-middle whitespace-nowrap border-t-[3px] border-slate-300/90 dark:border-slate-800 border-t-slate-400 dark:border-t-slate-600 ${periodActive ? 'relative z-50' : 'relative z-10'}`}>
+                        <div className="flex items-center justify-between gap-2 h-6">
+                          <span className="truncate text-[10px] font-black text-slate-700 dark:text-slate-200 uppercase tracking-[0.1em]">Competência</span>
+                          <NfseTableColumnFilter
+                            label="Competência / Emissão"
+                            isActive={periodActive}
+                            activeCount={periodCount}
+                            widthClass="w-80"
+                            widthPx={320}
+                            bodyClassName="space-y-3.5"
+                          >
+                            <div>
+                              <div className="flex items-center gap-1 mb-2 p-1 bg-slate-100 dark:bg-slate-800 glass-chat-tab-bar rounded-lg">
+                                <button
+                                  type="button"
+                                  onClick={() => setCompetenceRangeMode(false)}
+                                  className={`flex-1 text-[10px] font-bold py-1 rounded-md transition-all cursor-pointer ${
+                                    !competenceRangeMode
+                                      ? 'bg-white dark:bg-slate-900 glass-chat-tab-active text-slate-800 dark:text-slate-100 shadow-sm'
+                                      : 'text-slate-400 dark:text-slate-500'
+                                  }`}
+                                >
+                                  Mês único
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setCompetenceRangeMode(true)}
+                                  className={`flex-1 text-[10px] font-bold py-1 rounded-md transition-all cursor-pointer ${
+                                    competenceRangeMode
+                                      ? 'bg-white dark:bg-slate-900 glass-chat-tab-active text-slate-800 dark:text-slate-100 shadow-sm'
+                                      : 'text-slate-400 dark:text-slate-500'
+                                  }`}
+                                >
+                                  Intervalo
+                                </button>
+                              </div>
+                              {!competenceRangeMode ? (
+                                <Input
+                                  label="Competência"
+                                  type="month"
+                                  value={tableFilters.competence}
+                                  onChange={(e) => updateTableFilter('competence', e.target.value)}
+                                  className="!h-8 text-xs glass-chat-field"
+                                />
+                              ) : (
+                                <div className="grid grid-cols-2 gap-2">
+                                  <Input
+                                    label="De"
+                                    type="month"
+                                    value={tableFilters.competenceFrom}
+                                    onChange={(e) => updateTableFilter('competenceFrom', e.target.value)}
+                                    className="!h-8 text-xs glass-chat-field"
+                                  />
+                                  <Input
+                                    label="Até"
+                                    type="month"
+                                    value={tableFilters.competenceTo}
+                                    onChange={(e) => updateTableFilter('competenceTo', e.target.value)}
+                                    className="!h-8 text-xs glass-chat-field"
+                                  />
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
+                              <span className="block text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-1.5">
+                                Data de Emissão
+                              </span>
+                              <div className="grid grid-cols-2 gap-2">
+                                <Input
+                                  label="De"
+                                  type="date"
+                                  value={tableFilters.issueDateFrom}
+                                  onChange={(e) => updateTableFilter('issueDateFrom', e.target.value)}
+                                  className="!h-8 text-xs glass-chat-field"
+                                />
+                                <Input
+                                  label="Até"
+                                  type="date"
+                                  value={tableFilters.issueDateTo}
+                                  onChange={(e) => updateTableFilter('issueDateTo', e.target.value)}
+                                  className="!h-8 text-xs glass-chat-field"
+                                />
+                              </div>
+                            </div>
+
+                            {periodActive && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  updateTableFilter('competence', '');
+                                  updateTableFilter('competenceFrom', '');
+                                  updateTableFilter('competenceTo', '');
+                                  updateTableFilter('issueDateFrom', '');
+                                  updateTableFilter('issueDateTo', '');
+                                }}
+                                className="w-full text-center text-[10px] font-semibold text-rose-500 dark:text-rose-400 hover:text-rose-700 pt-1 cursor-pointer"
+                              >
+                                Limpar filtros
+                              </button>
+                            )}
+                          </NfseTableColumnFilter>
+                        </div>
+                      </th>
+                    );
+                  })()}
+
+                  {/* == BRUTO == */}
+                  {(() => {
+                    const grossCount = [tableFilters.grossMin !== null, tableFilters.grossMax !== null].filter(Boolean).length;
+                    const grossActive = grossCount > 0;
+                    return (
+                      <th className={`px-4 py-3.5 align-middle whitespace-nowrap text-right border-t-[3px] border-slate-300/90 dark:border-slate-800 border-t-slate-400 dark:border-t-slate-600 ${grossActive ? 'relative z-50' : 'relative z-10'}`}>
+                        <div className="flex items-center justify-end gap-2 h-6">
+                          <span className="truncate text-[10px] font-black text-slate-700 dark:text-slate-200 uppercase tracking-[0.1em]">Bruto</span>
+                          <NfseTableColumnFilter label="Valor Bruto" isActive={grossActive} activeCount={grossCount} widthClass="w-64" widthPx={256}>
+                            <div className="grid grid-cols-2 gap-2 text-left">
+                              <NfseNumericInput
+                                label="Mínimo"
+                                nullable
+                                prefix="R$"
+                                value={tableFilters.grossMin}
+                                onChange={(val) => updateTableFilter('grossMin', val)}
+                                placeholder="0,00"
+                                className="!h-8 text-xs glass-chat-field"
+                              />
+                              <NfseNumericInput
+                                label="Máximo"
+                                nullable
+                                prefix="R$"
+                                value={tableFilters.grossMax}
+                                onChange={(val) => updateTableFilter('grossMax', val)}
+                                placeholder="0,00"
+                                className="!h-8 text-xs glass-chat-field"
+                              />
+                            </div>
+                            {grossActive && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  updateTableFilter('grossMin', null);
+                                  updateTableFilter('grossMax', null);
+                                }}
+                                className="w-full text-center text-[10px] font-semibold text-rose-500 dark:text-rose-400 hover:text-rose-700 pt-1 cursor-pointer"
+                              >
+                                Limpar filtro
+                              </button>
+                            )}
+                          </NfseTableColumnFilter>
+                        </div>
+                      </th>
+                    );
+                  })()}
+
+                  {/* == LÍQUIDO == */}
+                  {(() => {
+                    const netCount = [tableFilters.netMin !== null, tableFilters.netMax !== null].filter(Boolean).length;
+                    const netActive = netCount > 0;
+                    return (
+                      <th className={`px-4 py-3.5 align-middle whitespace-nowrap text-right border-t-[3px] border-slate-300/90 dark:border-slate-800 border-t-slate-400 dark:border-t-slate-600 ${netActive ? 'relative z-50' : 'relative z-10'}`}>
+                        <div className="flex items-center justify-end gap-2 h-6">
+                          <span className="truncate text-[10px] font-black text-slate-700 dark:text-slate-200 uppercase tracking-[0.1em]">Líquido</span>
+                          <NfseTableColumnFilter label="Valor Líquido" isActive={netActive} activeCount={netCount} widthClass="w-64" widthPx={256}>
+                            <div className="grid grid-cols-2 gap-2 text-left">
+                              <NfseNumericInput
+                                label="Mínimo"
+                                nullable
+                                prefix="R$"
+                                value={tableFilters.netMin}
+                                onChange={(val) => updateTableFilter('netMin', val)}
+                                placeholder="0,00"
+                                className="!h-8 text-xs glass-chat-field"
+                              />
+                              <NfseNumericInput
+                                label="Máximo"
+                                nullable
+                                prefix="R$"
+                                value={tableFilters.netMax}
+                                onChange={(val) => updateTableFilter('netMax', val)}
+                                placeholder="0,00"
+                                className="!h-8 text-xs glass-chat-field"
+                              />
+                            </div>
+                            {netActive && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  updateTableFilter('netMin', null);
+                                  updateTableFilter('netMax', null);
+                                }}
+                                className="w-full text-center text-[10px] font-semibold text-rose-500 dark:text-rose-400 hover:text-rose-700 pt-1 cursor-pointer"
+                              >
+                                Limpar filtro
+                              </button>
+                            )}
+                          </NfseTableColumnFilter>
+                        </div>
+                      </th>
+                    );
+                  })()}
+
+                  {/* == STATUS == */}
+                  {(() => {
+                    const statCount = tableFilters.statuses.length;
+                    const statActive = statCount > 0;
+                    return (
+                      <th className={`px-4 py-3.5 align-middle whitespace-nowrap border-t-[3px] border-slate-300/90 dark:border-slate-800 border-t-slate-400 dark:border-t-slate-600 ${statActive ? 'relative z-50' : 'relative z-10'}`}>
+                        <div className="flex items-center justify-between gap-2 h-6">
+                          <span className="truncate text-[10px] font-black text-slate-700 dark:text-slate-200 uppercase tracking-[0.1em]">Status</span>
+                          <NfseTableColumnFilter label="Status" isActive={statActive} activeCount={statCount} widthClass="w-60" widthPx={240}>
+                            <div className="space-y-1.5">
+                              {STATUS_FILTER_OPTIONS.map((opt) => {
+                                const isSelected = tableFilters.statuses.includes(opt.value);
+                                return (
+                                  <button
+                                    key={opt.value}
+                                    type="button"
+                                    onClick={() => toggleTableStatusFilter(opt.value)}
+                                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg border transition-all text-[11px] font-semibold cursor-pointer ${
+                                      isSelected
+                                        ? opt.activeClass
+                                        : 'bg-slate-50 dark:bg-slate-800/50 glass-control-pill border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                    }`}
+                                  >
+                                    <span>{opt.label}</span>
+                                    <span
+                                      className={`w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-black transition-all ${
+                                        isSelected
+                                          ? 'bg-current text-white opacity-85'
+                                          : 'bg-slate-200 dark:bg-slate-700'
+                                      }`}
+                                    >
+                                      {isSelected ? '✓' : ''}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            {statActive && (
+                              <button
+                                type="button"
+                                onClick={() => updateTableFilter('statuses', [])}
+                                className="w-full text-center text-[10px] font-semibold text-rose-500 dark:text-rose-400 hover:text-rose-700 pt-1 cursor-pointer"
+                              >
+                                Limpar filtro
+                              </button>
+                            )}
+                          </NfseTableColumnFilter>
+                        </div>
+                      </th>
+                    );
+                  })()}
+
+                  <th className="px-4 py-3.5 text-right whitespace-nowrap rounded-tr-2xl border-t-[3px] border-r border-slate-300/90 dark:border-slate-800 border-t-slate-400 dark:border-t-slate-600">
+                    <span className="text-[10px] font-black text-slate-700 dark:text-slate-200 uppercase tracking-[0.1em]">Ações</span>
+                  </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 text-xs">
-                {filteredInvoices.map((inv) => {
+              <tbody className="text-xs">
+                {filteredInvoices.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="px-6 py-12 text-center text-xs text-slate-500 dark:text-slate-400 rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-900 glass-table-empty shadow-sm">
+                      <div className="space-y-2">
+                        <p>Nenhuma NFS-e encontrada para os filtros selecionados.</p>
+                        {totalActiveTableFilters > 0 && (
+                          <button
+                            type="button"
+                            onClick={resetAllTableFilters}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-500/15 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 transition-colors cursor-pointer"
+                          >
+                            Limpar todos os filtros
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ) : (
+                  filteredInvoices.map((inv) => {
                   const statusCfg = STATUS_BADGE_MAP[inv.status] || STATUS_BADGE_MAP.rascunho;
                   return (
-                    <tr key={inv.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors">
-                      <td className="py-3 px-3 whitespace-nowrap font-mono">
+                    <tr
+                      key={inv.id}
+                      className="group relative bg-white dark:bg-slate-900 hover:bg-slate-50/90 dark:hover:bg-slate-800/80 glass-table-row transition-all shadow-[0_1px_3px_rgba(0,0,0,0.02)] dark:shadow-none hover:shadow-sm"
+                    >
+                      <td className="px-4 py-3.5 whitespace-nowrap font-mono rounded-l-xl border-y border-l border-slate-200/80 dark:border-slate-800/80 group-hover:border-slate-300 dark:group-hover:border-slate-700/80 transition-colors">
                         <div className="font-bold text-slate-800 dark:text-slate-100">
                           {inv.nfse_number ? `#${inv.nfse_number}` : 'Rascunho'}
                         </div>
@@ -2662,27 +3371,27 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                           DPS {inv.dps_series}/{inv.dps_number ?? '-'} • {inv.environment === 'producao' ? 'PROD' : 'HOM'}
                         </div>
                       </td>
-                      <td className="py-3 px-3 max-w-[200px]">
+                      <td className="px-4 py-3.5 max-w-[200px] border-y border-slate-200/80 dark:border-slate-800/80 group-hover:border-slate-300 dark:group-hover:border-slate-700/80 transition-colors">
                         <div className="font-semibold text-slate-800 dark:text-slate-100 truncate">{inv.emitter_name}</div>
                         <div className="text-[11px] font-mono text-slate-400">{formatCpfCnpjDisplay(inv.emitter_cnpj)}</div>
                       </td>
-                      <td className="py-3 px-3 max-w-[200px]">
+                      <td className="px-4 py-3.5 max-w-[200px] border-y border-slate-200/80 dark:border-slate-800/80 group-hover:border-slate-300 dark:group-hover:border-slate-700/80 transition-colors">
                         <div className="font-semibold text-slate-800 dark:text-slate-100 truncate">{inv.recipient_name}</div>
                         <div className="text-[11px] font-mono text-slate-400">{formatCpfCnpjDisplay(inv.recipient_document)}</div>
                       </td>
-                      <td className="py-3 px-3 whitespace-nowrap text-slate-600 dark:text-slate-300">
+                      <td className="px-4 py-3.5 whitespace-nowrap text-slate-600 dark:text-slate-300 border-y border-slate-200/80 dark:border-slate-800/80 group-hover:border-slate-300 dark:group-hover:border-slate-700/80 transition-colors">
                         <div>{inv.competence}</div>
                         <div className="text-[10px] text-slate-400">
                           Emissão: {inv.issue_date ? inv.issue_date.split('-').reverse().join('/') : '-'}
                         </div>
                       </td>
-                      <td className="py-3 px-3 whitespace-nowrap text-right font-semibold text-slate-800 dark:text-slate-100">
+                      <td className="px-4 py-3.5 whitespace-nowrap text-right font-semibold text-slate-800 dark:text-slate-100 border-y border-slate-200/80 dark:border-slate-800/80 group-hover:border-slate-300 dark:group-hover:border-slate-700/80 transition-colors">
                         {formatCurrencyBRL(inv.gross_amount)}
                       </td>
-                      <td className="py-3 px-3 whitespace-nowrap text-right font-bold text-emerald-600 dark:text-emerald-400">
+                      <td className="px-4 py-3.5 whitespace-nowrap text-right font-bold text-emerald-600 dark:text-emerald-400 border-y border-slate-200/80 dark:border-slate-800/80 group-hover:border-slate-300 dark:group-hover:border-slate-700/80 transition-colors">
                         {formatCurrencyBRL(inv.net_amount)}
                       </td>
-                      <td className="py-3 px-3 whitespace-nowrap">
+                      <td className="px-4 py-3.5 whitespace-nowrap border-y border-slate-200/80 dark:border-slate-800/80 group-hover:border-slate-300 dark:group-hover:border-slate-700/80 transition-colors">
                         {inv.status === 'rejeitada' && inv.error_message ? (
                           <Tooltip content={inv.error_message} position="top">
                             <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border cursor-help ${statusCfg.className}`}>
@@ -2696,8 +3405,40 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                           </span>
                         )}
                       </td>
-                      <td className="py-3 px-3 whitespace-nowrap text-right">
+                      <td className="px-4 py-3.5 whitespace-nowrap text-right rounded-r-xl border-y border-r border-slate-200/80 dark:border-slate-800/80 group-hover:border-slate-300 dark:group-hover:border-slate-700/80 transition-colors">
                         <div className="inline-flex items-center gap-1">
+                          {inv.status === 'rascunho' && (
+                            <Tooltip content={transmittingInvoiceId === inv.id ? 'Enviando NFS-e...' : 'Enviar NFS-e'} position="top">
+                              <button
+                                type="button"
+                                disabled={Boolean(transmittingInvoiceId)}
+                                onClick={() => void handleQuickTransmitInvoice(inv)}
+                                className="p-1.5 rounded-lg text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-500/15 disabled:opacity-50 transition-colors cursor-pointer"
+                              >
+                                {transmittingInvoiceId === inv.id ? (
+                                  <Loader2 size={15} className="animate-spin" />
+                                ) : (
+                                  <Send size={15} />
+                                )}
+                              </button>
+                            </Tooltip>
+                          )}
+                          {inv.status === 'rejeitada' && (
+                            <Tooltip content={transmittingInvoiceId === inv.id ? 'Reenviando NFS-e...' : 'Reenviar NFS-e'} position="top">
+                              <button
+                                type="button"
+                                disabled={Boolean(transmittingInvoiceId)}
+                                onClick={() => void handleQuickTransmitInvoice(inv)}
+                                className="p-1.5 rounded-lg text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-500/15 disabled:opacity-50 transition-colors cursor-pointer"
+                              >
+                                {transmittingInvoiceId === inv.id ? (
+                                  <Loader2 size={15} className="animate-spin" />
+                                ) : (
+                                  <RefreshCw size={15} />
+                                )}
+                              </button>
+                            </Tooltip>
+                          )}
                           <Tooltip content="Visualizar Espelho" position="top">
                             <button
                               type="button"
@@ -2788,13 +3529,135 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                       </td>
                     </tr>
                   );
-                })}
+                })
+                )}
               </tbody>
             </table>
           </div>
-        )}
-      </Card>
+          )}
+        </div>
       )}
+
+      {/* MODAL DE SELEÇÃO DE PRESTADOR (PROTEÇÃO ANTI-TROCA ANTES DE ABRIR O FORMULÁRIO) */}
+      <Modal
+        isOpen={isSelectEmitterModalOpen}
+        onClose={() => setIsSelectEmitterModalOpen(false)}
+        size="md"
+        backdropClassName="bg-slate-950/15 dark:bg-slate-950/35 backdrop-blur-sm"
+        footerClassName="glass-card-inset"
+        title={
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 glass-control-pill">
+              <Building2 size={18} />
+            </div>
+            <div>
+              <span className="block leading-tight">Emitir Nova NFS-e</span>
+              <span className="block text-[11px] font-normal text-slate-500 dark:text-slate-400 mt-0.5">
+                Selecione e confira o Prestador (Emitente) antes de iniciar
+              </span>
+            </div>
+          </div>
+        }
+        footer={
+          <div className="flex justify-end gap-2.5 w-full">
+            <Button
+              variant="ghost"
+              onClick={() => setIsSelectEmitterModalOpen(false)}
+              className="glass-control-pill"
+            >
+              Cancelar
+            </Button>
+            <Button
+              disabled={!selectedPattern}
+              onClick={handleStartEmission}
+              icon={<Send size={14} />}
+            >
+              Iniciar Emissão
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <SearchableSelect
+            label="Prestador (Emitente) *"
+            placeholder="Busque por razão social ou CNPJ..."
+            value={selectedPatternId}
+            onChange={(val) => setSelectedPatternId(val)}
+            triggerClassName="glass-chat-field"
+            options={patterns.map((p) => ({
+              value: p.id,
+              label: `${p.emitter_company_name} (${formatCpfCnpjDisplay(p.emitter_cnpj)})`,
+            }))}
+          />
+
+          {selectedPattern ? (
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80 glass-card-inset space-y-2.5 text-xs">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400 block">
+                    Emitente selecionado
+                  </span>
+                  <p className="font-bold text-sm text-slate-900 dark:text-white truncate mt-0.5">
+                    {selectedPattern.emitter_company_name}
+                  </p>
+                  <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                    {formatCpfCnpjDisplay(selectedPattern.emitter_cnpj)}
+                    {(selectedPattern.emitter_city || selectedClient?.city) && (
+                      <>
+                        {' • '}
+                        {selectedPattern.emitter_city || selectedClient?.city}
+                        {(selectedPattern.emitter_state || selectedClient?.state)
+                          ? ` / ${selectedPattern.emitter_state || selectedClient?.state}`
+                          : ''}
+                      </>
+                    )}
+                  </p>
+                </div>
+                <span
+                  className={`shrink-0 px-2.5 py-0.5 rounded-full font-bold uppercase text-[10px] border ${
+                    selectedPattern.environment === 'producao'
+                      ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30'
+                      : 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/30'
+                  }`}
+                >
+                  {selectedPattern.environment === 'producao' ? 'Produção' : 'Homologação'}
+                </span>
+              </div>
+
+              <div className="pt-2 border-t border-slate-200/80 dark:border-slate-700/70 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600 dark:text-slate-300">
+                <span>
+                  Próxima DPS:{' '}
+                  <strong className="font-mono text-slate-900 dark:text-white">
+                    {selectedPattern.dps_series}/{selectedPattern.dps_next_number}
+                  </strong>
+                </span>
+                <span>
+                  Serviços:{' '}
+                  <strong className="text-slate-900 dark:text-white">{selectedPattern.services.length}</strong>
+                </span>
+                <span>
+                  Tomadores:{' '}
+                  <strong className="text-slate-900 dark:text-white">{selectedPattern.recipients.length}</strong>
+                </span>
+                {(selectedClient?.tax_regime || selectedPattern.emitter_tax_regime) && (
+                  <span className="px-2 py-0.2 rounded-full text-[10px] font-semibold bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-500/30">
+                    {TAX_REGIME_LABELS[(selectedClient?.tax_regime || selectedPattern.emitter_tax_regime) as keyof typeof TAX_REGIME_LABELS] ||
+                      selectedClient?.tax_regime ||
+                      selectedPattern.emitter_tax_regime}
+                  </span>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="p-3 rounded-xl bg-slate-50/70 dark:bg-slate-800/30 border border-dashed border-slate-200 dark:border-slate-700 text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-2">
+              <Lock size={14} className="text-slate-400 shrink-0" />
+              <span>
+                Após confirmar, o Prestador ficará travado durante todo o preenchimento para evitar emissão pela empresa errada.
+              </span>
+            </div>
+          )}
+        </div>
+      </Modal>
 
       {/* MODAL DE CONFERÊNCIA ANTI-TROCA ANTES DA EMISSÃO */}
       <Modal
