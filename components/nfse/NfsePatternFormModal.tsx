@@ -19,6 +19,7 @@ import {
   FileText,
   Globe,
   ExternalLink,
+  Loader2,
 } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
@@ -31,6 +32,19 @@ import { readA1Certificate } from '../../utils/certificateUtils';
 import { useToast } from '../../contexts/ToastContext';
 import { NfseNumericInput } from './NfseNumericInput';
 import { NfseDescriptionTagEditor, NfseTagValues } from './NfseDescriptionTagEditor';
+import {
+  NfseCClassTribPicker,
+  NfseCstPicker,
+  NfseIndOpPicker,
+  NfseNationalServicePicker,
+  NfseNbsCorrelationPicker,
+} from './NfseCatalogPickers';
+import {
+  getCorrelatedNbsForService,
+  NfseCClassTribItem,
+  NfseNationalServiceItem,
+  NfseNbsCorrelationItem,
+} from './nfseNationalCatalog';
 import {
   EXPORT_MEC_COMEX_EMITTER_OPTIONS,
   EXPORT_MEC_COMEX_RECIPIENT_OPTIONS,
@@ -62,7 +76,7 @@ import {
   formatCurrencyBRL,
   normalizeDocumentDigits,
 } from './nfseCalculations';
-import { generateUuid, saveNfsePattern } from './nfseService';
+import { generateUuid, lookupAddressByCep, saveNfsePattern } from './nfseService';
 
 type PatternFormTab = 'prestador' | 'servico' | 'tomador' | 'credenciais';
 type ServiceDetailSubTab = 'geral' | 'issqn' | 'retencao' | 'ibs_cbs' | 'exportacao';
@@ -239,6 +253,7 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
   const [issSimBaseValue, setIssSimBaseValue] = useState(1000);
   const [fedSimBaseValue, setFedSimBaseValue] = useState(1000);
   const [isSearchingRecipientCnpj, setIsSearchingRecipientCnpj] = useState(false);
+  const [isSearchingRecipientCep, setIsSearchingRecipientCep] = useState(false);
   const [certFile, setCertFile] = useState<File | null>(null);
   const [certPassword, setCertPassword] = useState('');
   const [portalPassword, setPortalPassword] = useState('');
@@ -516,6 +531,34 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
       addToast('error', 'Consulta CNPJ', err?.message || 'Falha ao consultar CNPJ.');
     } finally {
       setIsSearchingRecipientCnpj(false);
+    }
+  };
+
+  const handleSearchRecipientCep = async (cepOverride?: string) => {
+    if (!currentRecipient || currentRecipient.document_type !== 'CPF') return;
+    const cepDigits = normalizeDocumentDigits(cepOverride ?? currentRecipient.zip_code);
+    if (cepDigits.length !== 8) {
+      addToast('warning', 'CEP inválido', 'Informe um CEP válido com 8 dígitos para buscar.');
+      return;
+    }
+
+    try {
+      setIsSearchingRecipientCep(true);
+      const addr = await lookupAddressByCep(cepDigits);
+      updateCurrentRecipient({
+        zip_code: addr.zipCode,
+        street: addr.street || currentRecipient.street,
+        complement: currentRecipient.complement || addr.complement,
+        neighborhood: addr.neighborhood || currentRecipient.neighborhood,
+        city: addr.city || currentRecipient.city,
+        state: addr.state || currentRecipient.state,
+        ibge_code: addr.ibge || currentRecipient.ibge_code,
+      });
+      addToast('success', 'Endereço localizado', `${addr.city}/${addr.state} preenchido automaticamente pelo CEP.`);
+    } catch (err: any) {
+      addToast('error', 'Consulta CEP', err?.message || 'Não foi possível consultar este CEP.');
+    } finally {
+      setIsSearchingRecipientCep(false);
     }
   };
 
@@ -1169,18 +1212,62 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
               {/* SUB-ABA 2.1: DADOS & DESCRIÇÃO */}
               {activeServiceSubTab === 'geral' && (
                 <div className="space-y-4">
-                  {/* #1 Código Nacional + Descrição do Código */}
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                    <div className="sm:col-span-4">
-                      <Input
+                  {/* #1 Código Nacional (Busca Sefin Anexo B) + Descrição do Código */}
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
+                    <div className="sm:col-span-5">
+                      <NfseNationalServicePicker
                         label="Código Nacional (cTribNac) *"
                         value={currentService.national_code}
-                        onChange={(e) => updateCurrentService({ national_code: e.target.value })}
-                        placeholder="Ex.: 17.19.01"
-                        className="glass-chat-field"
+                        onChange={(val) => updateCurrentService({ national_code: val })}
+                        onSelectService={(svc: NfseNationalServiceItem) => {
+                          const correlated = getCorrelatedNbsForService(svc.code);
+                          const isDefaultTitle =
+                            !currentService.service_title.trim() ||
+                            currentService.service_title === 'Serviço Principal' ||
+                            /^Serviço \d+$/.test(currentService.service_title.trim());
+
+                          const nextPatch: Partial<NfseServiceItem> = {
+                            national_code: svc.code,
+                            ...(isDefaultTitle
+                              ? {
+                                  service_title:
+                                    svc.description.length > 85
+                                      ? `${svc.description.slice(0, 82).trim()}...`
+                                      : svc.description.replace(/\.$/, ''),
+                                }
+                              : {}),
+                          };
+
+                          if (correlated.length === 1) {
+                            const only = correlated[0];
+                            nextPatch.nbs_code = only.nbs;
+                            if (!currentService.ibs_cbs_indop && only.indOp) {
+                              nextPatch.ibs_cbs_indop = only.indOp;
+                            }
+                            if (!currentService.ibs_cbs_cclasstrib && only.cClassTrib) {
+                              nextPatch.ibs_cbs_cclasstrib = only.cClassTrib;
+                            }
+                            if (!currentService.ibs_cbs_cst && only.cst) {
+                              nextPatch.ibs_cbs_cst = only.cst;
+                            }
+                            addToast(
+                              'info',
+                              `Serviço ${svc.code} selecionado`,
+                              `NBS ${only.nbs}${only.indOp ? ` • cIndOp ${only.indOp}` : ''}${only.cClassTrib ? ` • cClassTrib ${only.cClassTrib}` : ''} preenchido automaticamente pelo Anexo VIII.`
+                            );
+                          } else if (correlated.length > 1) {
+                            addToast(
+                              'info',
+                              `Serviço ${svc.code} selecionado`,
+                              `${correlated.length} códigos NBS correlacionados disponíveis no campo Código NBS.`
+                            );
+                          }
+
+                          updateCurrentService(nextPatch);
+                        }}
                       />
                     </div>
-                    <div className="sm:col-span-8">
+                    <div className="sm:col-span-7">
                       <Input
                         label="Descrição do Código"
                         value={currentService.service_title}
@@ -1191,8 +1278,8 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                     </div>
                   </div>
 
-                  {/* #2 Código Municipal, Código NBS e Valor Programado */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {/* #2 Código Municipal, Código NBS (Correlação Anexo VIII / NBS 2.0) e Valor Programado */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
                     <Input
                       label="Código Municipal (cTribMun)"
                       value={currentService.municipal_code}
@@ -1200,12 +1287,37 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                       placeholder="Opcional"
                       className="glass-chat-field"
                     />
-                    <Input
+                    <NfseNbsCorrelationPicker
                       label="Código NBS"
+                      cTribNac={currentService.national_code}
                       value={currentService.nbs_code}
-                      onChange={(e) => updateCurrentService({ nbs_code: e.target.value })}
-                      placeholder="Ex.: 1.1401.10.00"
-                      className="glass-chat-field"
+                      onChange={(val) => updateCurrentService({ nbs_code: val })}
+                      onSelectCorrelation={(corr: NfseNbsCorrelationItem) => {
+                        const patch: Partial<NfseServiceItem> = {
+                          nbs_code: corr.nbs,
+                        };
+                        const appliedTags: string[] = [];
+                        if (corr.indOp) {
+                          patch.ibs_cbs_indop = corr.indOp;
+                          appliedTags.push(`cIndOp ${corr.indOp}`);
+                        }
+                        if (corr.cClassTrib) {
+                          patch.ibs_cbs_cclasstrib = corr.cClassTrib;
+                          appliedTags.push(`cClassTrib ${corr.cClassTrib}`);
+                        }
+                        if (corr.cst) {
+                          patch.ibs_cbs_cst = corr.cst;
+                          appliedTags.push(`CST ${corr.cst}`);
+                        }
+                        updateCurrentService(patch);
+                        if (appliedTags.length > 0) {
+                          addToast(
+                            'success',
+                            `NBS ${corr.nbs} aplicado`,
+                            `Correlação IBS/CBS atualizada na aba IBS/CBS: ${appliedTags.join(' • ')}.`
+                          );
+                        }
+                      }}
                     />
                     <NfseNumericInput
                       label="Valor Programado"
@@ -1755,32 +1867,42 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                       </p>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
                       <div className="sm:col-span-3">
-                        <Input
+                        <NfseCstPicker
                           label="CST IBS/CBS"
+                          cTribNac={currentService.national_code}
+                          nbsCode={currentService.nbs_code}
                           value={currentService.ibs_cbs_cst}
-                          onChange={(e) => updateCurrentService({ ibs_cbs_cst: e.target.value })}
+                          onChange={(val) => updateCurrentService({ ibs_cbs_cst: val })}
                           placeholder="Ex.: 000 / 200"
-                          className="glass-chat-field font-mono"
                         />
                       </div>
                       <div className="sm:col-span-3">
-                        <Input
+                        <NfseCClassTribPicker
                           label="Classificação (cClassTrib)"
+                          cTribNac={currentService.national_code}
+                          nbsCode={currentService.nbs_code}
+                          cst={currentService.ibs_cbs_cst}
                           value={currentService.ibs_cbs_cclasstrib}
-                          onChange={(e) => updateCurrentService({ ibs_cbs_cclasstrib: e.target.value })}
-                          placeholder="Ex.: 200051"
-                          className="glass-chat-field font-mono"
+                          onChange={(val) => updateCurrentService({ ibs_cbs_cclasstrib: val })}
+                          onSelectCClassTrib={(item: NfseCClassTribItem) => {
+                            updateCurrentService({
+                              ibs_cbs_cclasstrib: item.code,
+                              ibs_cbs_cst: item.cst,
+                            });
+                          }}
+                          placeholder="Ex.: 200052"
                         />
                       </div>
                       <div className="sm:col-span-3">
-                        <Input
+                        <NfseIndOpPicker
                           label="Indicador Oper. (cIndOp)"
+                          cTribNac={currentService.national_code}
+                          nbsCode={currentService.nbs_code}
                           value={currentService.ibs_cbs_indop}
-                          onChange={(e) => updateCurrentService({ ibs_cbs_indop: e.target.value })}
+                          onChange={(val) => updateCurrentService({ ibs_cbs_indop: val })}
                           placeholder="Ex.: 100301"
-                          className="glass-chat-field font-mono"
                         />
                       </div>
                       <div className="sm:col-span-3">
@@ -2352,13 +2474,42 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                     <div className="space-y-3">
                       <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
                         <div className="sm:col-span-3">
-                          <Input
-                            label="CEP"
-                            value={formatCepDisplay(currentRecipient.zip_code)}
-                            onChange={(e) => updateCurrentRecipient({ zip_code: e.target.value })}
-                            placeholder="00000-000"
-                            className="glass-chat-field"
-                          />
+                          <div className="relative">
+                            <Input
+                              label="CEP"
+                              value={formatCepDisplay(currentRecipient.zip_code)}
+                              onChange={(e) => {
+                                const rawVal = e.target.value;
+                                updateCurrentRecipient({ zip_code: rawVal });
+                                if (
+                                  currentRecipient.document_type === 'CPF' &&
+                                  normalizeDocumentDigits(rawVal).length === 8
+                                ) {
+                                  void handleSearchRecipientCep(rawVal);
+                                }
+                              }}
+                              placeholder="00000-000"
+                              className={`glass-chat-field ${currentRecipient.document_type === 'CPF' ? 'pr-9' : ''}`}
+                            />
+                            {currentRecipient.document_type === 'CPF' && (
+                              <div className="absolute right-1.5 bottom-1.5">
+                                <Tooltip content="Buscar endereço por CEP (ViaCEP)" position="top">
+                                  <button
+                                    type="button"
+                                    disabled={isSearchingRecipientCep}
+                                    onClick={() => void handleSearchRecipientCep()}
+                                    className="p-1.5 rounded-lg text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-500/15 disabled:opacity-50 transition-colors cursor-pointer"
+                                  >
+                                    {isSearchingRecipientCep ? (
+                                      <Loader2 size={14} className="animate-spin" />
+                                    ) : (
+                                      <Search size={14} />
+                                    )}
+                                  </button>
+                                </Tooltip>
+                              </div>
+                            )}
+                          </div>
                         </div>
                         <div className="sm:col-span-5">
                           <Input

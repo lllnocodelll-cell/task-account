@@ -14,6 +14,10 @@ Este diretório centraliza o versionamento oficial do layout da **Declaração d
 | **Endpoints Principais** | `POST /nfse` (Emissão DPS), `GET /nfse/{chaveAcesso}` (Consulta), `GET /danfse/{chaveAcesso}` (PDF DANFSe), `POST /nfse/{chaveAcesso}/eventos` (Cancelamento `e101101`) |
 | **Autenticação** | mTLS com Certificado Digital ICP-Brasil A1 (`.pfx`) + Assinatura XMLDSig (RSA-SHA256) |
 | **Motor XML no Projeto** | `supabase/functions/nfse-sefin/dpsXmlBuilder.ts` |
+| **Anexo B (Lista de Serviços + NBS 2.0)** | `v1.01` (22/01/2026) — `anexo-b-nbs2-lista-servico-nacional-snnfse-v1.01-20260122.xlsx` (338 `cTribNac` + 917 NBS 2.0) |
+| **Anexo VII (Tabela `cIndOp` IBS/CBS)** | `v1.03.00 NT 009` — `anexovii-indop_ibscbs_v1-03-00-nt009.xlsx` (28 códigos `cIndOp` NFS-e) |
+| **Anexo VIII (Correlação LC 116 × NBS × IBS/CBS)** | `v01.02.00` (26/10/2026) — `anexo_viii-tabela-correlacao-v01-02-00-20261026.xlsx` (204 subitens correlacionados + 36 `cClassTrib`) |
+| **Catálogo Gerado no Frontend** | `components/nfse/nfseNationalCatalog.ts` (regenerar via `node docs/nfse/sefin-layout/scripts/generate_catalog.mjs`) |
 
 ---
 

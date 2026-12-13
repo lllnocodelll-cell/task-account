@@ -26,6 +26,7 @@ import {
   Calendar,
   FileDown,
   FileCode,
+  Loader2,
 } from 'lucide-react';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
@@ -71,6 +72,7 @@ import {
   deleteNfseInvoiceDraft,
   downloadNfseStoredFile,
   getNfseFileSignedUrl,
+  lookupAddressByCep,
   transmitNfseToSefin,
   updateNfseInvoiceDraft,
 } from './nfseService';
@@ -189,6 +191,7 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
   const [manualRecipientCountryCode, setManualRecipientCountryCode] = useState('');
   const [showManualAddress, setShowManualAddress] = useState(false);
   const [isSearchingManualCnpj, setIsSearchingManualCnpj] = useState(false);
+  const [isSearchingManualCep, setIsSearchingManualCep] = useState(false);
 
   // Campos do Tomador e Flags da Operação (preenchidos do padrão e editáveis na nota)
   const [overrideRecipientName, setOverrideRecipientName] = useState('');
@@ -662,6 +665,32 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
       snapshot: null,
     };
   }, [recipientMode, selectedRecipient, overrideRecipientName, manualRecipientName, manualRecipientDoc, manualRecipientDocType]);
+
+  const handleSearchManualCep = async (cepOverride?: string) => {
+    if (manualRecipientDocType !== 'CPF') return;
+    const cepDigits = normalizeDocumentDigits(cepOverride ?? manualRecipientZip);
+    if (cepDigits.length !== 8) {
+      addToast('warning', 'CEP inválido', 'Informe um CEP válido com 8 dígitos para buscar.');
+      return;
+    }
+
+    try {
+      setIsSearchingManualCep(true);
+      const addr = await lookupAddressByCep(cepDigits);
+      setManualRecipientZip(addr.zipCode);
+      if (addr.street) setManualRecipientStreet(addr.street);
+      if (!manualRecipientComplement && addr.complement) setManualRecipientComplement(addr.complement);
+      if (addr.neighborhood) setManualRecipientNeighborhood(addr.neighborhood);
+      if (addr.city) setManualRecipientCity(addr.city);
+      if (addr.state) setManualRecipientState(addr.state);
+      if (addr.ibge) setManualRecipientIbge(addr.ibge);
+      addToast('success', 'Endereço localizado', `${addr.city}/${addr.state} preenchido automaticamente pelo CEP.`);
+    } catch (err: any) {
+      addToast('error', 'Consulta CEP', err?.message || 'Não foi possível consultar este CEP.');
+    } finally {
+      setIsSearchingManualCep(false);
+    }
+  };
 
   const validateBeforeSaveOrEmit = (): boolean => {
     if (!selectedPattern || !selectedClient) {
@@ -1597,13 +1626,42 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
                       <div className="sm:col-span-3">
-                        <Input
-                          label={manualRecipientDocType === 'NIF' ? 'Cód. Postal' : 'CEP'}
-                          value={manualRecipientDocType === 'NIF' ? manualRecipientZip : formatCepDisplay(manualRecipientZip)}
-                          onChange={(e) => setManualRecipientZip(e.target.value)}
-                          placeholder={manualRecipientDocType === 'NIF' ? '10001' : '00000-000'}
-                          className="glass-chat-field"
-                        />
+                        <div className="relative">
+                          <Input
+                            label={manualRecipientDocType === 'NIF' ? 'Cód. Postal' : 'CEP'}
+                            value={manualRecipientDocType === 'NIF' ? manualRecipientZip : formatCepDisplay(manualRecipientZip)}
+                            onChange={(e) => {
+                              const rawVal = e.target.value;
+                              setManualRecipientZip(rawVal);
+                              if (
+                                manualRecipientDocType === 'CPF' &&
+                                normalizeDocumentDigits(rawVal).length === 8
+                              ) {
+                                void handleSearchManualCep(rawVal);
+                              }
+                            }}
+                            placeholder={manualRecipientDocType === 'NIF' ? '10001' : '00000-000'}
+                            className={`glass-chat-field ${manualRecipientDocType === 'CPF' ? 'pr-9' : ''}`}
+                          />
+                          {manualRecipientDocType === 'CPF' && (
+                            <div className="absolute right-1.5 bottom-1.5">
+                              <Tooltip content="Buscar endereço por CEP (ViaCEP)" position="top">
+                                <button
+                                  type="button"
+                                  disabled={isSearchingManualCep}
+                                  onClick={() => void handleSearchManualCep()}
+                                  className="p-1.5 rounded-lg text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-500/15 disabled:opacity-50 transition-colors cursor-pointer"
+                                >
+                                  {isSearchingManualCep ? (
+                                    <Loader2 size={14} className="animate-spin" />
+                                  ) : (
+                                    <Search size={14} />
+                                  )}
+                                </button>
+                              </Tooltip>
+                            </div>
+                          )}
+                        </div>
                       </div>
                       <div className="sm:col-span-5">
                         <Input

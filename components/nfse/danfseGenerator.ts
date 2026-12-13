@@ -325,19 +325,32 @@ export async function downloadDanfsePdf(invoice: NfseInvoice, pattern?: NfsePatt
   doc.setTextColor(...SLATE_700);
   doc.text('Documento Auxiliar da NFS-e', M + W / 2, y + 11.3, { align: 'center' });
 
-  // Município / Ambiente à direita
-  const rx = M + W - 56;
+  // Município do Emitente (em destaque) + Ambiente à direita
+  const rx = M + W - 62;
+  const rBoxW = 59.5;
+  doc.setFillColor(238, 242, 255);
+  doc.setDrawColor(199, 210, 254);
+  doc.setLineWidth(0.22);
+  doc.roundedRect(rx, y + 2.3, rBoxW, 7.0, 1.2, 1.2, 'FD');
+
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7.2);
+  doc.setFontSize(5.2);
+  doc.setTextColor(...ACCENT_INDIGO);
+  doc.text('MUNICÍPIO EMISSOR', rx + 2.2, y + 4.8);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.8);
   doc.setTextColor(...SLATE_900);
-  doc.text(`Município: ${emitterCityDash}`, rx, y + 6.0);
+  const munDisplay = doc.splitTextToSize(emitterCityDash.toUpperCase(), rBoxW - 4.4)[0] || '-';
+  doc.text(munDisplay, rx + 2.2, y + 8.3);
+
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(6.3);
+  doc.setFontSize(5.9);
   doc.setTextColor(...SLATE_500);
-  doc.text('Ambiente Gerador: 2  •  Padrão Nacional', rx, y + 9.2);
+  doc.text('Amb. Gerador: 2  •', rx + 1.5, y + 12.6);
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(...(isHomolog ? ([180, 83, 9] as [number, number, number]) : ACCENT_GREEN));
-  doc.text(`Tipo de Ambiente: ${isHomolog ? '2 (Homologação)' : '1 (Produção)'}`, rx, y + 12.4);
+  doc.text(isHomolog ? 'Tipo: 2 (Homologação)' : 'Tipo: 1 (Produção)', rx + 22.5, y + 12.6);
 
   y += headerH;
   hLine(y, true);
@@ -568,28 +581,28 @@ export async function downloadDanfsePdf(invoice: NfseInvoice, pattern?: NfsePatt
   drawField(M + 3 + c4, y, 'Desconto Incondicionado', formatMoneyOrDash(invoice.discount_amount), c4 - 2);
   drawField(M + 3 + c4 * 2, y, 'Desconto Condicionado', formatMoneyOrDash(conditionalDiscount), c4 - 2);
   drawField(M + 3 + c4 * 3, y, 'Total Retenções (ISSQN / Fed.)', formatMoneyOrDash(totalRetencoes), c4 - 2);
-  y += 7.2;
+  y += 10.6;
 
-  // Destaque esmeralda para o Valor Líquido
+  // Destaque esmeralda para o Valor Líquido (com padding superior confortável)
   doc.setFillColor(236, 253, 245);
   doc.setDrawColor(167, 243, 208);
   doc.setLineWidth(0.25);
-  doc.roundedRect(M + 2.5, y - 2.3, W - 5, 8.8, 1.2, 1.2, 'FD');
+  doc.roundedRect(M + 2.5, y - 2.6, W - 5, 9.4, 1.2, 1.2, 'FD');
 
-  drawField(M + 4.5, y + 0.3, 'Valor Líquido da NFS-e', formatCurrencyBRL(invoice.net_amount), c3 - 4, {
+  drawField(M + 4.5, y + 0.4, 'Valor Líquido da NFS-e', formatCurrencyBRL(invoice.net_amount), c3 - 4, {
     bold: true,
     color: [4, 120, 87],
     fontSize: 8.6,
   });
-  drawField(M + 4.5 + c3, y + 0.3, 'Total do IBS / CBS', totalIbsCbs > 0 ? formatCurrencyBRL(totalIbsCbs) : '-', c3 - 4, {
+  drawField(M + 4.5 + c3, y + 0.4, 'Total do IBS / CBS', totalIbsCbs > 0 ? formatCurrencyBRL(totalIbsCbs) : '-', c3 - 4, {
     bold: true,
   });
-  drawField(M + 4.5 + c3 * 2, y + 0.3, 'Valor Líquido da NFS-e + IBS/CBS', formatCurrencyBRL(invoice.net_amount), c3 - 4, {
+  drawField(M + 4.5 + c3 * 2, y + 0.4, 'Valor Líquido da NFS-e + IBS/CBS', formatCurrencyBRL(invoice.net_amount), c3 - 4, {
     bold: true,
     color: [4, 120, 87],
     fontSize: 8.6,
   });
-  y += 8.2;
+  y += 8.6;
   hLine(y, false);
 
   // === 11. INFORMAÇÕES COMPLEMENTARES ===

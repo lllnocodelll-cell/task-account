@@ -33,6 +33,70 @@ export const generateUuid = (): string => {
   });
 };
 
+export interface CepAddressLookupResult {
+  zipCode: string;
+  street: string;
+  complement: string;
+  neighborhood: string;
+  city: string;
+  state: string;
+  ibge: string;
+}
+
+/**
+ * Consulta gratuita de endereço por CEP via ViaCEP (com fallback automático BrasilAPI).
+ * Retorna logradouro, bairro, cidade, UF e código IBGE de 7 dígitos (exigido pela Sefin Nacional).
+ */
+export async function lookupAddressByCep(rawCep: string): Promise<CepAddressLookupResult> {
+  const digits = normalizeDocumentDigits(rawCep);
+  if (digits.length !== 8) {
+    throw new Error('Informe um CEP válido com 8 dígitos.');
+  }
+
+  // 1. Tentativa principal: ViaCEP (gratuito, retorna código IBGE de 7 dígitos)
+  try {
+    const res = await fetch(`https://viacep.com.br/ws/${digits}/json/`);
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.erro) {
+        throw new Error('CEP não encontrado na base dos Correios.');
+      }
+      if (data?.localidade || data?.uf) {
+        return {
+          zipCode: digits,
+          street: String(data.logradouro || '').trim(),
+          complement: String(data.complemento || '').trim(),
+          neighborhood: String(data.bairro || '').trim(),
+          city: String(data.localidade || '').trim(),
+          state: String(data.uf || '').trim().toUpperCase(),
+          ibge: String(data.ibge || '').replace(/\D/g, '').slice(0, 7),
+        };
+      }
+    }
+  } catch (err: any) {
+    if (err?.message?.includes('não encontrado')) {
+      throw err;
+    }
+    // segue para fallback BrasilAPI
+  }
+
+  // 2. Fallback gratuito: BrasilAPI v2
+  const fallbackRes = await fetch(`https://brasilapi.com.br/api/cep/v2/${digits}`);
+  if (!fallbackRes.ok) {
+    throw new Error('CEP não encontrado ou serviço temporariamente indisponível.');
+  }
+  const fb = await fallbackRes.json();
+  return {
+    zipCode: digits,
+    street: String(fb.street || '').trim(),
+    complement: '',
+    neighborhood: String(fb.neighborhood || '').trim(),
+    city: String(fb.city || '').trim(),
+    state: String(fb.state || '').trim().toUpperCase(),
+    ibge: '',
+  };
+}
+
 export async function fetchNfsePatterns(orgId: string): Promise<NfsePattern[]> {
   const { data: patternsData, error: patternsError } = await db
     .from('nfse_patterns')
