@@ -42,6 +42,7 @@ export interface NfseServiceItem {
   national_code: string;
   municipal_code: string;
   nbs_code: string;
+  fin_nfse: string;
   default_amount: number | null;
   description_template: string;
   // Sub-aba: IBS / CBS
@@ -49,7 +50,13 @@ export interface NfseServiceItem {
   ibs_cbs_cclasstrib: string;
   ibs_cbs_indop: string;
   ibs_rate: number;
+  ibs_uf_rate: number;
+  ibs_mun_rate: number;
+  ibs_uf_reduction_percent: number;
+  ibs_mun_reduction_percent: number;
   cbs_rate: number;
+  cbs_reduction_percent: number;
+  ibs_cbs_deduction_value: number;
   // Sub-aba: ISSQN (por código de serviço)
   iss_supply_city: string;
   iss_supply_state: string;
@@ -125,6 +132,7 @@ export interface NfseRecipient {
   is_governmental: boolean;
   is_use_consumption: boolean;
   supply_type: string;
+  ind_dest: string;
   default_amount: number | null;
   default_due_day: number | null;
   auto_send_email: boolean;
@@ -189,6 +197,8 @@ export interface NfseInvoice {
   dps_series: string;
   dps_number: number | null;
   dps_id?: string | null;
+  fin_nfse?: string;
+  ind_dest?: string;
   nfse_number: string | null;
   access_key: string | null;
   environment: NfseEnvironment;
@@ -212,6 +222,13 @@ export interface NfseInvoice {
   inss_amount: number;
   csrf_base: number;
   csrf_amount: number;
+  ibs_cbs_base?: number;
+  ibs_cbs_deduction_amount?: number;
+  ibs_uf_amount?: number;
+  ibs_mun_amount?: number;
+  ibs_total_amount?: number;
+  cbs_amount?: number;
+  ibs_cbs_total_amount?: number;
   pis_cofins_csll_type: string;
   net_amount: number;
   payload_snapshot: Record<string, any>;
@@ -367,4 +384,15 @@ export const SEFIN_CANCELLATION_REASON_OPTIONS: { value: string; label: string }
   { value: '1', label: '1 - Erro na emissão' },
   { value: '2', label: '2 - Serviço não prestado' },
   { value: '9', label: '9 - Outros' },
+];
+
+export const FIN_NFSE_OPTIONS: { value: string; label: string }[] = [
+  { value: '0', label: '0 - NFS-e Regular (Operação Normal)' },
+  { value: '1', label: '1 - NFS-e de Crédito (Ajuste IBS/CBS)' },
+  { value: '2', label: '2 - NFS-e de Débito (Ajuste IBS/CBS)' },
+];
+
+export const IND_DEST_OPTIONS: { value: string; label: string }[] = [
+  { value: '0', label: '0 - Destinatário é o próprio Tomador / Adquirente' },
+  { value: '1', label: '1 - Destinatário diferente do Tomador / Adquirente' },
 ];

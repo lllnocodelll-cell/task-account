@@ -73,13 +73,20 @@ export async function fetchNfsePatterns(orgId: string): Promise<NfsePattern[]> {
       national_code: s.national_code || '',
       municipal_code: s.municipal_code || '',
       nbs_code: s.nbs_code || '',
+      fin_nfse: s.fin_nfse || '0',
       default_amount: s.default_amount !== null && s.default_amount !== undefined ? Number(s.default_amount) : null,
       description_template: s.description_template || '',
       ibs_cbs_cst: s.ibs_cbs_cst || '',
       ibs_cbs_cclasstrib: s.ibs_cbs_cclasstrib || '',
       ibs_cbs_indop: s.ibs_cbs_indop || '',
       ibs_rate: Number(s.ibs_rate) || 0,
+      ibs_uf_rate: Number(s.ibs_uf_rate) || 0,
+      ibs_mun_rate: Number(s.ibs_mun_rate) || 0,
+      ibs_uf_reduction_percent: Number(s.ibs_uf_reduction_percent) || 0,
+      ibs_mun_reduction_percent: Number(s.ibs_mun_reduction_percent) || 0,
       cbs_rate: Number(s.cbs_rate) || 0,
+      cbs_reduction_percent: Number(s.cbs_reduction_percent) || 0,
+      ibs_cbs_deduction_value: Number(s.ibs_cbs_deduction_value) || 0,
       iss_supply_city: s.iss_supply_city || '',
       iss_supply_state: s.iss_supply_state || '',
       iss_supply_ibge: s.iss_supply_ibge || '',
@@ -160,6 +167,7 @@ export async function fetchNfsePatterns(orgId: string): Promise<NfsePattern[]> {
       is_governmental: Boolean(r.is_governmental),
       is_use_consumption: Boolean(r.is_use_consumption),
       supply_type: r.supply_type || 'prestacao_servico',
+      ind_dest: r.ind_dest || '0',
       default_amount: r.default_amount !== null && r.default_amount !== undefined ? Number(r.default_amount) : null,
       default_due_day: r.default_due_day !== null && r.default_due_day !== undefined ? Number(r.default_due_day) : null,
       auto_send_email: Boolean(r.auto_send_email),
@@ -281,13 +289,20 @@ export async function saveNfsePattern(params: {
     national_code: svc.national_code.trim(),
     municipal_code: svc.municipal_code.trim() || null,
     nbs_code: svc.nbs_code.trim() || null,
+    fin_nfse: svc.fin_nfse || '0',
     default_amount: svc.default_amount !== null && svc.default_amount !== undefined ? Number(svc.default_amount) : null,
     description_template: svc.description_template || '',
     ibs_cbs_cst: svc.ibs_cbs_cst.trim() || null,
     ibs_cbs_cclasstrib: svc.ibs_cbs_cclasstrib.trim() || null,
     ibs_cbs_indop: svc.ibs_cbs_indop.trim() || null,
-    ibs_rate: Number(svc.ibs_rate) || 0,
+    ibs_rate: Number(((Number(svc.ibs_uf_rate) || 0) + (Number(svc.ibs_mun_rate) || 0)).toFixed(4)) || Number(svc.ibs_rate) || 0,
+    ibs_uf_rate: Number(svc.ibs_uf_rate) || 0,
+    ibs_mun_rate: Number(svc.ibs_mun_rate) || 0,
+    ibs_uf_reduction_percent: Number(svc.ibs_uf_reduction_percent) || 0,
+    ibs_mun_reduction_percent: Number(svc.ibs_mun_reduction_percent) || 0,
     cbs_rate: Number(svc.cbs_rate) || 0,
+    cbs_reduction_percent: Number(svc.cbs_reduction_percent) || 0,
+    ibs_cbs_deduction_value: Number(svc.ibs_cbs_deduction_value) || 0,
     iss_supply_city: svc.iss_supply_city.trim() || null,
     iss_supply_state: svc.iss_supply_state.trim().toUpperCase() || null,
     iss_supply_ibge: svc.iss_supply_ibge.trim() || null,
@@ -396,6 +411,7 @@ export async function saveNfsePattern(params: {
     is_governmental: Boolean(rec.is_governmental),
     is_use_consumption: Boolean(rec.is_use_consumption),
     supply_type: rec.supply_type || 'prestacao_servico',
+    ind_dest: rec.ind_dest || '0',
     default_amount: rec.default_amount !== null && rec.default_amount !== undefined ? Number(rec.default_amount) : null,
     default_due_day: rec.default_due_day ? Number(rec.default_due_day) : null,
     auto_send_email: Boolean(rec.auto_send_email),
@@ -471,6 +487,8 @@ export async function fetchNfseInvoices(orgId: string): Promise<NfseInvoice[]> {
     dps_series: row.dps_series || '1',
     dps_number: row.dps_number ?? null,
     dps_id: row.dps_id || null,
+    fin_nfse: row.fin_nfse || '0',
+    ind_dest: row.ind_dest || '0',
     nfse_number: row.nfse_number || null,
     access_key: row.access_key || null,
     environment: row.environment || 'homologacao',
@@ -494,6 +512,13 @@ export async function fetchNfseInvoices(orgId: string): Promise<NfseInvoice[]> {
     inss_amount: Number(row.inss_amount) || 0,
     csrf_base: Number(row.csrf_base) || 0,
     csrf_amount: Number(row.csrf_amount) || 0,
+    ibs_cbs_base: Number(row.ibs_cbs_base) || 0,
+    ibs_cbs_deduction_amount: Number(row.ibs_cbs_deduction_amount) || 0,
+    ibs_uf_amount: Number(row.ibs_uf_amount) || 0,
+    ibs_mun_amount: Number(row.ibs_mun_amount) || 0,
+    ibs_total_amount: Number(row.ibs_total_amount) || 0,
+    cbs_amount: Number(row.cbs_amount) || 0,
+    ibs_cbs_total_amount: Number(row.ibs_cbs_total_amount) || 0,
     pis_cofins_csll_type: row.pis_cofins_csll_type || '0',
     net_amount: Number(row.net_amount) || 0,
     payload_snapshot: row.payload_snapshot || {},
@@ -559,6 +584,8 @@ function buildInvoiceWritePayload(params: {
       dps_series: pattern.dps_series || '1',
       dps_number: nextDps,
       dps_id: invoice.dps_id || null,
+      fin_nfse: invoice.fin_nfse || '0',
+      ind_dest: invoice.ind_dest || '0',
       nfse_number: isSimulatedIssued ? String(nextDps).padStart(6, '0') : null,
       access_key: invoice.access_key,
       environment: pattern.environment,
@@ -582,6 +609,13 @@ function buildInvoiceWritePayload(params: {
       inss_amount: invoice.inss_amount,
       csrf_base: invoice.csrf_base,
       csrf_amount: invoice.csrf_amount,
+      ibs_cbs_base: Number(invoice.ibs_cbs_base) || 0,
+      ibs_cbs_deduction_amount: Number(invoice.ibs_cbs_deduction_amount) || 0,
+      ibs_uf_amount: Number(invoice.ibs_uf_amount) || 0,
+      ibs_mun_amount: Number(invoice.ibs_mun_amount) || 0,
+      ibs_total_amount: Number(invoice.ibs_total_amount) || 0,
+      cbs_amount: Number(invoice.cbs_amount) || 0,
+      ibs_cbs_total_amount: Number(invoice.ibs_cbs_total_amount) || 0,
       pis_cofins_csll_type: invoice.pis_cofins_csll_type,
       net_amount: invoice.net_amount,
       payload_snapshot: invoice.payload_snapshot,
@@ -633,7 +667,7 @@ export async function updateNfseInvoiceDraft(params: {
     .update({ ...payload, updated_at: new Date().toISOString() })
     .eq('id', params.invoiceId)
     .eq('org_id', params.orgId)
-    .eq('status', 'rascunho')
+    .in('status', ['rascunho', 'rejeitada'])
     .select('*')
     .single();
 
@@ -908,6 +942,29 @@ export async function cancelNfseOnSefin(params: {
   return data as SefinTransmissionResult;
 }
 
+export async function fetchDanfseFromSefin(params: {
+  invoiceId: string;
+  orgId: string;
+}): Promise<{ ok: boolean; danfse_pdf_path?: string | null; error?: string }> {
+  const { data, error } = await supabase.functions.invoke('nfse-sefin', {
+    body: {
+      action: 'danfse',
+      invoice_id: params.invoiceId,
+      org_id: params.orgId,
+    },
+  });
+
+  if (error) {
+    const detailedMessage = await extractFunctionInvokeError(
+      error,
+      'Falha ao baixar o DANFSe na Sefin Nacional.'
+    );
+    throw new Error(detailedMessage);
+  }
+
+  return data as { ok: boolean; danfse_pdf_path?: string | null; error?: string };
+}
+
 export async function getNfseFileSignedUrl(storagePath: string): Promise<string> {
   const { data, error } = await supabase.storage
     .from('nfse-files')
@@ -916,4 +973,21 @@ export async function getNfseFileSignedUrl(storagePath: string): Promise<string>
     throw new Error(error?.message || 'Não foi possível gerar o link seguro do arquivo.');
   }
   return data.signedUrl;
+}
+
+export async function downloadNfseStoredFile(storagePath: string, fileName?: string): Promise<void> {
+  const { data, error } = await supabase.storage.from('nfse-files').download(storagePath);
+  if (error || !data) {
+    throw new Error(error?.message || 'Não foi possível baixar o arquivo do Storage.');
+  }
+
+  const finalName = fileName || storagePath.split('/').pop() || 'documento.xml';
+  const blobUrl = URL.createObjectURL(data);
+  const link = document.createElement('a');
+  link.href = blobUrl;
+  link.download = finalName;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
 }

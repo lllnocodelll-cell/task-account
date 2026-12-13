@@ -37,6 +37,8 @@ import {
   EXPORT_MODE_OPTIONS,
   EXPORT_PARTY_LINK_OPTIONS,
   EXPORT_TEMP_GOODS_LINK_OPTIONS,
+  FIN_NFSE_OPTIONS,
+  IND_DEST_OPTIONS,
   ISS_IMMUNITY_TYPE_OPTIONS,
   ISSQN_NATURE_OPTIONS,
   NfseClientOption,
@@ -85,13 +87,20 @@ const createEmptyService = (
   national_code: '',
   municipal_code: '',
   nbs_code: '',
+  fin_nfse: '0',
   default_amount: null,
   description_template: 'Prestação de serviços referente à competência {competencia}.',
   ibs_cbs_cst: '',
   ibs_cbs_cclasstrib: '',
   ibs_cbs_indop: '',
   ibs_rate: 0,
+  ibs_uf_rate: 0,
+  ibs_mun_rate: 0,
+  ibs_uf_reduction_percent: 0,
+  ibs_mun_reduction_percent: 0,
   cbs_rate: 0,
+  cbs_reduction_percent: 0,
+  ibs_cbs_deduction_value: 0,
   iss_supply_city: emitterLocation?.city || '',
   iss_supply_state: emitterLocation?.state || '',
   iss_supply_ibge: emitterLocation?.ibge || '',
@@ -163,6 +172,7 @@ const createEmptyRecipient = (defaultServiceId: string | null): NfseRecipient =>
   is_governmental: false,
   is_use_consumption: false,
   supply_type: 'prestacao_servico',
+  ind_dest: '0',
   default_amount: null,
   default_due_day: null,
   auto_send_email: false,
@@ -1208,6 +1218,15 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                     />
                   </div>
 
+                  {/* #2.1 Finalidade da NFS-e (NT 009 - finNFSe) */}
+                  <Select
+                    label="Finalidade da NFS-e (finNFSe)"
+                    value={currentService.fin_nfse || '0'}
+                    onChange={(e) => updateCurrentService({ fin_nfse: e.target.value })}
+                    options={FIN_NFSE_OPTIONS}
+                    className="glass-chat-field"
+                  />
+
                   <NfseDescriptionTagEditor
                     label="Descrição Padrão da NFS-e"
                     value={currentService.description_template}
@@ -1714,57 +1733,159 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
               )}
 
               {/* SUB-ABA 2.4: IBS E CBS DO SERVIÇO */}
-              {activeServiceSubTab === 'ibs_cbs' && (
-                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-4">
-                  <div>
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
-                      IBS e CBS (Reforma Tributária / Padrão Nacional)
-                    </h4>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                      Parametrização específica vinculada ao código deste serviço.
-                    </p>
+              {activeServiceSubTab === 'ibs_cbs' && (() => {
+                const effIbsUf = Number(
+                  ((Number(currentService.ibs_uf_rate) || 0) * (1 - Math.min(100, Math.max(0, Number(currentService.ibs_uf_reduction_percent) || 0)) / 100)).toFixed(4)
+                );
+                const effIbsMun = Number(
+                  ((Number(currentService.ibs_mun_rate) || 0) * (1 - Math.min(100, Math.max(0, Number(currentService.ibs_mun_reduction_percent) || 0)) / 100)).toFixed(4)
+                );
+                const effCbs = Number(
+                  ((Number(currentService.cbs_rate) || 0) * (1 - Math.min(100, Math.max(0, Number(currentService.cbs_reduction_percent) || 0)) / 100)).toFixed(4)
+                );
+
+                return (
+                  <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-4">
+                    <div>
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-violet-600 dark:text-violet-400">
+                        IBS e CBS (Reforma Tributária — LC 214/2025 / NT 009)
+                      </h4>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        Configure códigos tributários, exclusões da base e alíquotas nominais + reduções para cálculo automático da alíquota efetiva.
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+                      <div className="sm:col-span-3">
+                        <Input
+                          label="CST IBS/CBS"
+                          value={currentService.ibs_cbs_cst}
+                          onChange={(e) => updateCurrentService({ ibs_cbs_cst: e.target.value })}
+                          placeholder="Ex.: 000 / 200"
+                          className="glass-chat-field font-mono"
+                        />
+                      </div>
+                      <div className="sm:col-span-3">
+                        <Input
+                          label="Classificação (cClassTrib)"
+                          value={currentService.ibs_cbs_cclasstrib}
+                          onChange={(e) => updateCurrentService({ ibs_cbs_cclasstrib: e.target.value })}
+                          placeholder="Ex.: 200051"
+                          className="glass-chat-field font-mono"
+                        />
+                      </div>
+                      <div className="sm:col-span-3">
+                        <Input
+                          label="Indicador Oper. (cIndOp)"
+                          value={currentService.ibs_cbs_indop}
+                          onChange={(e) => updateCurrentService({ ibs_cbs_indop: e.target.value })}
+                          placeholder="Ex.: 100301"
+                          className="glass-chat-field font-mono"
+                        />
+                      </div>
+                      <div className="sm:col-span-3">
+                        <NfseNumericInput
+                          label="Dedução / Exclusão Base (R$)"
+                          prefix="R$"
+                          value={currentService.ibs_cbs_deduction_value}
+                          onChange={(val) => updateCurrentService({ ibs_cbs_deduction_value: val ?? 0 })}
+                          className="glass-chat-field"
+                        />
+                      </div>
+                    </div>
+
+                    {/* IBS Estadual */}
+                    <div className="p-3 rounded-xl bg-white dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700/80 glass-chat-item space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                          IBS Estadual (pIBSUF)
+                        </span>
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-500/30 tabular-nums">
+                          Alíq. Efetiva: {effIbsUf.toFixed(2).replace('.', ',')}%
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <NfseNumericInput
+                          label="Alíquota IBS Estadual (%)"
+                          suffix="%"
+                          max={100}
+                          value={currentService.ibs_uf_rate}
+                          onChange={(val) => updateCurrentService({ ibs_uf_rate: val ?? 0 })}
+                          className="glass-chat-field"
+                        />
+                        <NfseNumericInput
+                          label="Redução Alíquota IBS Estadual (%)"
+                          suffix="%"
+                          max={100}
+                          value={currentService.ibs_uf_reduction_percent}
+                          onChange={(val) => updateCurrentService({ ibs_uf_reduction_percent: val ?? 0 })}
+                          className="glass-chat-field"
+                        />
+                      </div>
+                    </div>
+
+                    {/* IBS Municipal */}
+                    <div className="p-3 rounded-xl bg-white dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700/80 glass-chat-item space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-sky-600 dark:text-sky-400">
+                          IBS Municipal (pIBSMun)
+                        </span>
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-500/30 tabular-nums">
+                          Alíq. Efetiva: {effIbsMun.toFixed(2).replace('.', ',')}%
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <NfseNumericInput
+                          label="Alíquota IBS Municipal (%)"
+                          suffix="%"
+                          max={100}
+                          value={currentService.ibs_mun_rate}
+                          onChange={(val) => updateCurrentService({ ibs_mun_rate: val ?? 0 })}
+                          className="glass-chat-field"
+                        />
+                        <NfseNumericInput
+                          label="Redução Alíquota IBS Municipal (%)"
+                          suffix="%"
+                          max={100}
+                          value={currentService.ibs_mun_reduction_percent}
+                          onChange={(val) => updateCurrentService({ ibs_mun_reduction_percent: val ?? 0 })}
+                          className="glass-chat-field"
+                        />
+                      </div>
+                    </div>
+
+                    {/* CBS Federal */}
+                    <div className="p-3 rounded-xl bg-white dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700/80 glass-chat-item space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-violet-600 dark:text-violet-400">
+                          CBS Federal (pCBS)
+                        </span>
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-violet-50 dark:bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-200/80 dark:border-violet-500/30 tabular-nums">
+                          Alíq. Efetiva: {effCbs.toFixed(2).replace('.', ',')}%
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <NfseNumericInput
+                          label="Alíquota CBS (%)"
+                          suffix="%"
+                          max={100}
+                          value={currentService.cbs_rate}
+                          onChange={(val) => updateCurrentService({ cbs_rate: val ?? 0 })}
+                          className="glass-chat-field"
+                        />
+                        <NfseNumericInput
+                          label="Redução Alíquota CBS (%)"
+                          suffix="%"
+                          max={100}
+                          value={currentService.cbs_reduction_percent}
+                          onChange={(val) => updateCurrentService({ cbs_reduction_percent: val ?? 0 })}
+                          className="glass-chat-field"
+                        />
+                      </div>
+                    </div>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <Input
-                      label="Código de Situação Tributária (CST)"
-                      value={currentService.ibs_cbs_cst}
-                      onChange={(e) => updateCurrentService({ ibs_cbs_cst: e.target.value })}
-                      placeholder="Ex.: 000"
-                      className="glass-chat-field"
-                    />
-                    <Input
-                      label="Classificação Tributária (cClassTrib)"
-                      value={currentService.ibs_cbs_cclasstrib}
-                      onChange={(e) => updateCurrentService({ ibs_cbs_cclasstrib: e.target.value })}
-                      placeholder="Ex.: 000001"
-                      className="glass-chat-field"
-                    />
-                    <Input
-                      label="IndOp (Indicador Operação)"
-                      value={currentService.ibs_cbs_indop}
-                      onChange={(e) => updateCurrentService({ ibs_cbs_indop: e.target.value })}
-                      placeholder="Ex.: 01"
-                      className="glass-chat-field"
-                    />
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <NfseNumericInput
-                      label="Alíquota IBS (%) - Opcional"
-                      suffix="%"
-                      value={currentService.ibs_rate}
-                      onChange={(val) => updateCurrentService({ ibs_rate: val ?? 0 })}
-                      className="glass-chat-field"
-                    />
-                    <NfseNumericInput
-                      label="Alíquota CBS (%) - Opcional"
-                      suffix="%"
-                      value={currentService.cbs_rate}
-                      onChange={(val) => updateCurrentService({ cbs_rate: val ?? 0 })}
-                      className="glass-chat-field"
-                    />
-                  </div>
-                </div>
-              )}
+                );
+              })()}
 
               {/* SUB-ABA 2.5: EXPORTAÇÃO DE SERVIÇOS (COMÉRCIO EXTERIOR) */}
               {activeServiceSubTab === 'exportacao' && (
@@ -2339,8 +2460,15 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                     </div>
                   </div>
 
-                  {/* #6 Tipo de Fornecimento, Valor Mensal Sugerido e Dia Vencimento Padrão */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                  {/* #6 Indicador do Destinatário (indDest) + Tipo de Fornecimento */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                    <Select
+                      label="Indicador do Destinatário (indDest)"
+                      value={currentRecipient.ind_dest || '0'}
+                      onChange={(e) => updateCurrentRecipient({ ind_dest: e.target.value })}
+                      options={IND_DEST_OPTIONS}
+                      className="glass-chat-field"
+                    />
                     <Select
                       label="Tipo de Fornecimento"
                       value={currentRecipient.supply_type}
@@ -2348,6 +2476,10 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                       options={SUPPLY_TYPE_OPTIONS}
                       className="glass-chat-field"
                     />
+                  </div>
+
+                  {/* #7 Valor Mensal Sugerido e Dia Vencimento Padrão */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
                     <NfseNumericInput
                       label="Valor Mensal Sugerido (R$)"
                       nullable

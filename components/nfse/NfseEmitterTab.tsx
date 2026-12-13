@@ -55,6 +55,7 @@ import {
   SUPPLY_TYPE_OPTIONS,
 } from './nfseTypes';
 import {
+  buildNfseDownloadFileName,
   calculateNfseTaxes,
   formatCepDisplay,
   formatCpfCnpjDisplay,
@@ -68,10 +69,12 @@ import {
   cancelNfseOnSefin,
   createNfseInvoiceRecord,
   deleteNfseInvoiceDraft,
+  downloadNfseStoredFile,
   getNfseFileSignedUrl,
   transmitNfseToSefin,
   updateNfseInvoiceDraft,
 } from './nfseService';
+import { downloadDanfsePdf } from './danfseGenerator';
 
 interface NfseEmitterTabProps {
   orgId: string;
@@ -230,12 +233,26 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
   const [overrideCsrfRate, setOverrideCsrfRate] = useState<number>(0);
   const [overridePisCofinsType, setOverridePisCofinsType] = useState<PisCofinsCsllRetentionType>('0');
 
+  // IBS / CBS (Reforma Tributária)
+  const [overrideIbsCbsCst, setOverrideIbsCbsCst] = useState<string>('');
+  const [overrideIbsCbsCclasstrib, setOverrideIbsCbsCclasstrib] = useState<string>('');
+  const [overrideIbsCbsIndop, setOverrideIbsCbsIndop] = useState<string>('');
+  const [overrideIbsCbsDeductionValue, setOverrideIbsCbsDeductionValue] = useState<number>(0);
+  const [overrideIbsCbsBase, setOverrideIbsCbsBase] = useState<number | null>(null);
+  const [overrideIbsUfRate, setOverrideIbsUfRate] = useState<number>(0);
+  const [overrideIbsUfReduction, setOverrideIbsUfReduction] = useState<number>(0);
+  const [overrideIbsMunRate, setOverrideIbsMunRate] = useState<number>(0);
+  const [overrideIbsMunReduction, setOverrideIbsMunReduction] = useState<number>(0);
+  const [overrideCbsRate, setOverrideCbsRate] = useState<number>(0);
+  const [overrideCbsReduction, setOverrideCbsReduction] = useState<number>(0);
+
   // Conferência (Espelho), Visualização, Exclusão de Rascunho e Cancelamento
   const [isConfirmModalOpen, setIsConfirmModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [previewInvoice, setPreviewInvoice] = useState<NfseInvoice | null>(null);
   const [deleteDraftTarget, setDeleteDraftTarget] = useState<NfseInvoice | null>(null);
   const [isDeletingDraft, setIsDeletingDraft] = useState(false);
+  const [loadingDanfseId, setLoadingDanfseId] = useState<string | null>(null);
   const [cancelTarget, setCancelTarget] = useState<NfseInvoice | null>(null);
   const [cancelCode, setCancelCode] = useState('1');
   const [cancelReason, setCancelReason] = useState('');
@@ -284,6 +301,17 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
     setOverrideCsrfBase(null);
     setOverrideCsrfRate(Number(service.csrf_rate) || 0);
     setOverridePisCofinsType(service.pis_cofins_csll_type || '0');
+    setOverrideIbsCbsCst(service.ibs_cbs_cst || '');
+    setOverrideIbsCbsCclasstrib(service.ibs_cbs_cclasstrib || '');
+    setOverrideIbsCbsIndop(service.ibs_cbs_indop || '');
+    setOverrideIbsCbsDeductionValue(Number(service.ibs_cbs_deduction_value) || 0);
+    setOverrideIbsCbsBase(null);
+    setOverrideIbsUfRate(Number(service.ibs_uf_rate) || Number(service.ibs_rate) || 0);
+    setOverrideIbsUfReduction(Number(service.ibs_uf_reduction_percent) || 0);
+    setOverrideIbsMunRate(Number(service.ibs_mun_rate) || 0);
+    setOverrideIbsMunReduction(Number(service.ibs_mun_reduction_percent) || 0);
+    setOverrideCbsRate(Number(service.cbs_rate) || 0);
+    setOverrideCbsReduction(Number(service.cbs_reduction_percent) || 0);
     setOverrideExportCurrency(service.export_currency_code || '');
     setOverrideExportForeignAmount(
       service.export_foreign_amount !== null && service.export_foreign_amount !== undefined
@@ -410,6 +438,17 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
     setOverrideIrrfBase(null);
     setOverrideInssBase(null);
     setOverrideCsrfBase(null);
+    setOverrideIbsCbsCst('');
+    setOverrideIbsCbsCclasstrib('');
+    setOverrideIbsCbsIndop('');
+    setOverrideIbsCbsDeductionValue(0);
+    setOverrideIbsCbsBase(null);
+    setOverrideIbsUfRate(0);
+    setOverrideIbsUfReduction(0);
+    setOverrideIbsMunRate(0);
+    setOverrideIbsMunReduction(0);
+    setOverrideCbsRate(0);
+    setOverrideCbsReduction(0);
     setOverrideIssDeductionValue(0);
     setOverrideInssDeductionValue(0);
     setOverrideSupplyCity('');
@@ -549,6 +588,14 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
       irrfBaseOverride: overrideIrrfBase,
       inssBaseOverride: overrideInssBase,
       csrfBaseOverride: overrideCsrfBase,
+      ibsUfRate: overrideIbsUfRate,
+      ibsMunRate: overrideIbsMunRate,
+      ibsUfReductionPercent: overrideIbsUfReduction,
+      ibsMunReductionPercent: overrideIbsMunReduction,
+      cbsRate: overrideCbsRate,
+      cbsReductionPercent: overrideCbsReduction,
+      ibsCbsDeductionValue: overrideIbsCbsDeductionValue,
+      ibsCbsBaseOverride: overrideIbsCbsBase,
     });
   }, [
     selectedPattern,
@@ -571,6 +618,14 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
     overrideCsrfBase,
     overrideCsrfRate,
     overridePisCofinsType,
+    overrideIbsUfRate,
+    overrideIbsMunRate,
+    overrideIbsUfReduction,
+    overrideIbsMunReduction,
+    overrideCbsRate,
+    overrideCbsReduction,
+    overrideIbsCbsDeductionValue,
+    overrideIbsCbsBase,
   ]);
 
   const isExportOperation = useMemo(() => {
@@ -740,6 +795,50 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
     setOverridePisCofinsType(
       (inv.pis_cofins_csll_type as PisCofinsCsllRetentionType) || matchedService?.pis_cofins_csll_type || '0'
     );
+    const savedIbsCbs = inv.payload_snapshot?.ibs_cbs;
+    setOverrideIbsCbsCst(savedIbsCbs?.cst ?? matchedService?.ibs_cbs_cst ?? '');
+    setOverrideIbsCbsCclasstrib(savedIbsCbs?.cclasstrib ?? matchedService?.ibs_cbs_cclasstrib ?? '');
+    setOverrideIbsCbsIndop(savedIbsCbs?.indop ?? matchedService?.ibs_cbs_indop ?? '');
+    setOverrideIbsCbsDeductionValue(
+      savedIbsCbs?.deduction_value !== undefined
+        ? Number(savedIbsCbs.deduction_value)
+        : Number(inv.ibs_cbs_deduction_amount ?? matchedService?.ibs_cbs_deduction_value ?? 0)
+    );
+    setOverrideIbsCbsBase(
+      savedBases?.ibs_cbs_base !== undefined && savedBases?.ibs_cbs_base !== null
+        ? Number(savedBases.ibs_cbs_base)
+        : null
+    );
+    setOverrideIbsUfRate(
+      savedIbsCbs?.ibs_uf_rate !== undefined
+        ? Number(savedIbsCbs.ibs_uf_rate)
+        : Number(matchedService?.ibs_uf_rate ?? matchedService?.ibs_rate ?? 0)
+    );
+    setOverrideIbsUfReduction(
+      savedIbsCbs?.ibs_uf_reduction !== undefined
+        ? Number(savedIbsCbs.ibs_uf_reduction)
+        : Number(matchedService?.ibs_uf_reduction_percent ?? 0)
+    );
+    setOverrideIbsMunRate(
+      savedIbsCbs?.ibs_mun_rate !== undefined
+        ? Number(savedIbsCbs.ibs_mun_rate)
+        : Number(matchedService?.ibs_mun_rate ?? 0)
+    );
+    setOverrideIbsMunReduction(
+      savedIbsCbs?.ibs_mun_reduction !== undefined
+        ? Number(savedIbsCbs.ibs_mun_reduction)
+        : Number(matchedService?.ibs_mun_reduction_percent ?? 0)
+    );
+    setOverrideCbsRate(
+      savedIbsCbs?.cbs_rate !== undefined
+        ? Number(savedIbsCbs.cbs_rate)
+        : Number(matchedService?.cbs_rate ?? 0)
+    );
+    setOverrideCbsReduction(
+      savedIbsCbs?.cbs_reduction !== undefined
+        ? Number(savedIbsCbs.cbs_reduction)
+        : Number(matchedService?.cbs_reduction_percent ?? 0)
+    );
     setOverrideExportCurrency(savedExport?.currency_code ?? matchedService?.export_currency_code ?? '');
     setOverrideExportForeignAmount(
       savedExport?.foreign_amount !== undefined && savedExport?.foreign_amount !== null
@@ -779,6 +878,8 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
       nbs_code: selectedService.nbs_code,
       dps_series: selectedPattern.dps_series,
       dps_number: selectedPattern.dps_next_number,
+      fin_nfse: selectedService.fin_nfse || '0',
+      ind_dest: selectedRecipient?.ind_dest || '0',
       nfse_number: null,
       access_key: null,
       environment: selectedPattern.environment,
@@ -801,6 +902,13 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
       inss_amount: taxSummary.inssAmount,
       csrf_base: taxSummary.csrfBase,
       csrf_amount: taxSummary.csrfAmount,
+      ibs_cbs_base: taxSummary.ibsCbsBase,
+      ibs_cbs_deduction_amount: taxSummary.ibsCbsDeductionAmount,
+      ibs_uf_amount: taxSummary.ibsUfAmount,
+      ibs_mun_amount: taxSummary.ibsMunAmount,
+      ibs_total_amount: taxSummary.ibsTotalAmount,
+      cbs_amount: taxSummary.cbsAmount,
+      ibs_cbs_total_amount: taxSummary.ibsCbsTotalAmount,
       pis_cofins_csll_type: overridePisCofinsType,
       net_amount: taxSummary.netAmount,
       payload_snapshot: {
@@ -822,6 +930,7 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
           irrf_base: overrideIrrfBase,
           inss_base: overrideInssBase,
           csrf_base: overrideCsrfBase,
+          ibs_cbs_base: overrideIbsCbsBase,
         },
         tax_rates_override: {
           irrf_rate: overrideIrrfRate,
@@ -866,11 +975,26 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
               }
             : null,
         ibs_cbs: {
-          cst: selectedService.ibs_cbs_cst,
-          cclasstrib: selectedService.ibs_cbs_cclasstrib,
-          indop: selectedService.ibs_cbs_indop,
-          ibs_rate: selectedService.ibs_rate,
-          cbs_rate: selectedService.cbs_rate,
+          cst: overrideIbsCbsCst.trim(),
+          cclasstrib: overrideIbsCbsCclasstrib.trim(),
+          indop: overrideIbsCbsIndop.trim(),
+          deduction_value: Number(overrideIbsCbsDeductionValue) || 0,
+          base_amount: taxSummary.ibsCbsBase,
+          ibs_rate: Number((overrideIbsUfRate + overrideIbsMunRate).toFixed(4)),
+          ibs_uf_rate: overrideIbsUfRate,
+          ibs_uf_reduction: overrideIbsUfReduction,
+          ibs_uf_effective_rate: taxSummary.ibsUfEffectiveRate,
+          ibs_uf_amount: taxSummary.ibsUfAmount,
+          ibs_mun_rate: overrideIbsMunRate,
+          ibs_mun_reduction: overrideIbsMunReduction,
+          ibs_mun_effective_rate: taxSummary.ibsMunEffectiveRate,
+          ibs_mun_amount: taxSummary.ibsMunAmount,
+          ibs_total_amount: taxSummary.ibsTotalAmount,
+          cbs_rate: overrideCbsRate,
+          cbs_reduction: overrideCbsReduction,
+          cbs_effective_rate: taxSummary.cbsEffectiveRate,
+          cbs_amount: taxSummary.cbsAmount,
+          total_amount: taxSummary.ibsCbsTotalAmount,
         },
         recipient_flags: {
           export: overrideIsServiceExport,
@@ -1042,12 +1166,45 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
     }
   };
 
-  const handleOpenStoredFile = async (storagePath: string, label: string) => {
+  const handleOpenStoredFile = async (
+    storagePath: string,
+    label: string,
+    customFileName?: string
+  ) => {
     try {
+      if (storagePath.toLowerCase().endsWith('.xml')) {
+        await downloadNfseStoredFile(storagePath, customFileName);
+        addToast('success', `${label} baixado`, 'O arquivo XML foi salvo no seu computador.');
+        return;
+      }
       const signedUrl = await getNfseFileSignedUrl(storagePath);
       window.open(signedUrl, '_blank', 'noopener,noreferrer');
     } catch (err: any) {
-      addToast('error', `Erro ao abrir ${label}`, err?.message || 'Arquivo indisponível no Storage.');
+      addToast('error', `Erro ao baixar ${label}`, err?.message || 'Arquivo indisponível no Storage.');
+    }
+  };
+
+  const handleOpenDanfsePdf = async (inv: NfseInvoice) => {
+    try {
+      setLoadingDanfseId(inv.id);
+      if (inv.danfse_pdf_path) {
+        const pdfName = buildNfseDownloadFileName({
+          prefix: 'NFSe',
+          invoiceNumber: inv.nfse_number || inv.dps_number || 'rascunho',
+          recipientName: inv.recipient_name,
+          extension: 'pdf',
+        });
+        await downloadNfseStoredFile(inv.danfse_pdf_path, pdfName);
+        addToast('success', 'DANFSe PDF baixado', 'O arquivo PDF da NFS-e foi salvo no seu computador.');
+        return;
+      }
+      const matchedPattern = patterns.find((p) => p.id === inv.pattern_id) || null;
+      await downloadDanfsePdf(inv, matchedPattern);
+      addToast('success', 'DANFSe PDF baixado', 'O arquivo PDF do DANFSe v2.0 foi salvo no seu computador.');
+    } catch (err: any) {
+      addToast('error', 'Erro ao baixar DANFSe (PDF)', err?.message || 'Não foi possível gerar o PDF.');
+    } finally {
+      setLoadingDanfseId(null);
     }
   };
 
@@ -1729,6 +1886,7 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                         setOverrideIrrfBase(null);
                         setOverrideCsrfBase(null);
                         setOverrideInssBase(null);
+                        setOverrideIbsCbsBase(null);
                       }}
                       placeholder="0,00"
                       className="glass-chat-field"
@@ -1743,6 +1901,7 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                         setOverrideIrrfBase(null);
                         setOverrideCsrfBase(null);
                         setOverrideInssBase(null);
+                        setOverrideIbsCbsBase(null);
                       }}
                       className="glass-chat-field"
                     />
@@ -2120,6 +2279,195 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                           />
                         </div>
                       </div>
+
+                      {/* SUBCARD 5: IBS / CBS (REFORMA TRIBUTÁRIA) */}
+                      <div className="p-3.5 rounded-xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/80 dark:border-slate-700/70">
+                          <div className="flex items-center gap-2">
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider bg-purple-100 dark:bg-purple-500/20 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-500/30">
+                              IBS / CBS
+                            </span>
+                            <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                              Reforma Tributária (IBS Estadual, IBS Municipal e CBS Federal)
+                            </span>
+                          </div>
+                          <span className="text-xs font-bold text-purple-700 dark:text-purple-300 tabular-nums">
+                            Total IBS/CBS: {formatCurrencyBRL(taxSummary.ibsCbsTotalAmount)}
+                          </span>
+                        </div>
+
+                        {/* Linha 1: Códigos + Base + Exclusões */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+                          <div className="lg:col-span-2">
+                            <Input
+                              label="CST IBS/CBS"
+                              value={overrideIbsCbsCst}
+                              onChange={(e) => setOverrideIbsCbsCst(e.target.value)}
+                              placeholder="200"
+                              className="glass-chat-field font-mono"
+                            />
+                          </div>
+                          <div className="lg:col-span-2">
+                            <Input
+                              label="cClassTrib"
+                              value={overrideIbsCbsCclasstrib}
+                              onChange={(e) => setOverrideIbsCbsCclasstrib(e.target.value)}
+                              placeholder="200051"
+                              className="glass-chat-field font-mono"
+                            />
+                          </div>
+                          <div className="lg:col-span-2">
+                            <Input
+                              label="cIndOp"
+                              value={overrideIbsCbsIndop}
+                              onChange={(e) => setOverrideIbsCbsIndop(e.target.value)}
+                              placeholder="100301"
+                              className="glass-chat-field font-mono"
+                            />
+                          </div>
+                          <div className="lg:col-span-3">
+                            <NfseNumericInput
+                              label="Base IBS / CBS (R$)"
+                              prefix="R$"
+                              value={taxSummary.ibsCbsBase}
+                              onChange={(val) => setOverrideIbsCbsBase(val ?? 0)}
+                              className="glass-chat-field"
+                            />
+                          </div>
+                          <div className="lg:col-span-3">
+                            <NfseNumericInput
+                              label="Dedução / Exclusão Base (R$)"
+                              prefix="R$"
+                              value={overrideIbsCbsDeductionValue}
+                              onChange={(val) => {
+                                setOverrideIbsCbsDeductionValue(val ?? 0);
+                                setOverrideIbsCbsBase(null);
+                              }}
+                              className="glass-chat-field"
+                            />
+                          </div>
+                        </div>
+
+                        {/* Linha 2: IBS Estadual */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+                          <NfseNumericInput
+                            label="IBS Estadual (%)"
+                            suffix="%"
+                            max={100}
+                            value={overrideIbsUfRate}
+                            onChange={(val) => setOverrideIbsUfRate(val ?? 0)}
+                            className="glass-chat-field"
+                          />
+                          <NfseNumericInput
+                            label="Redução IBS Estadual (%)"
+                            suffix="%"
+                            max={100}
+                            value={overrideIbsUfReduction}
+                            onChange={(val) => setOverrideIbsUfReduction(val ?? 0)}
+                            className="glass-chat-field"
+                          />
+                          <div className="h-10 flex items-center justify-between px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-900/60 glass-chat-item">
+                            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Alíq. Efetiva Est.</span>
+                            <span className="text-xs font-bold text-indigo-600 dark:text-indigo-400 tabular-nums">
+                              {taxSummary.ibsUfEffectiveRate.toFixed(2).replace('.', ',')}%
+                            </span>
+                          </div>
+                          <NfseNumericInput
+                            label="Valor IBS Estadual (R$)"
+                            prefix="R$"
+                            value={taxSummary.ibsUfAmount}
+                            onChange={(val) => {
+                              const nextAmt = val ?? 0;
+                              const factor = 1 - Math.min(100, Math.max(0, overrideIbsUfReduction)) / 100;
+                              if (taxSummary.ibsCbsBase > 0 && factor > 0) {
+                                const nominal = (nextAmt / taxSummary.ibsCbsBase) * 100 / factor;
+                                setOverrideIbsUfRate(Number(Math.min(100, nominal).toFixed(4)));
+                              }
+                            }}
+                            className="glass-chat-field"
+                          />
+                        </div>
+
+                        {/* Linha 3: IBS Municipal */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+                          <NfseNumericInput
+                            label="IBS Municipal (%)"
+                            suffix="%"
+                            max={100}
+                            value={overrideIbsMunRate}
+                            onChange={(val) => setOverrideIbsMunRate(val ?? 0)}
+                            className="glass-chat-field"
+                          />
+                          <NfseNumericInput
+                            label="Redução IBS Municipal (%)"
+                            suffix="%"
+                            max={100}
+                            value={overrideIbsMunReduction}
+                            onChange={(val) => setOverrideIbsMunReduction(val ?? 0)}
+                            className="glass-chat-field"
+                          />
+                          <div className="h-10 flex items-center justify-between px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-900/60 glass-chat-item">
+                            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Alíq. Efetiva Mun.</span>
+                            <span className="text-xs font-bold text-sky-600 dark:text-sky-400 tabular-nums">
+                              {taxSummary.ibsMunEffectiveRate.toFixed(2).replace('.', ',')}%
+                            </span>
+                          </div>
+                          <NfseNumericInput
+                            label="Valor IBS Municipal (R$)"
+                            prefix="R$"
+                            value={taxSummary.ibsMunAmount}
+                            onChange={(val) => {
+                              const nextAmt = val ?? 0;
+                              const factor = 1 - Math.min(100, Math.max(0, overrideIbsMunReduction)) / 100;
+                              if (taxSummary.ibsCbsBase > 0 && factor > 0) {
+                                const nominal = (nextAmt / taxSummary.ibsCbsBase) * 100 / factor;
+                                setOverrideIbsMunRate(Number(Math.min(100, nominal).toFixed(4)));
+                              }
+                            }}
+                            className="glass-chat-field"
+                          />
+                        </div>
+
+                        {/* Linha 4: CBS Federal */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+                          <NfseNumericInput
+                            label="CBS Federal (%)"
+                            suffix="%"
+                            max={100}
+                            value={overrideCbsRate}
+                            onChange={(val) => setOverrideCbsRate(val ?? 0)}
+                            className="glass-chat-field"
+                          />
+                          <NfseNumericInput
+                            label="Redução CBS (%)"
+                            suffix="%"
+                            max={100}
+                            value={overrideCbsReduction}
+                            onChange={(val) => setOverrideCbsReduction(val ?? 0)}
+                            className="glass-chat-field"
+                          />
+                          <div className="h-10 flex items-center justify-between px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-900/60 glass-chat-item">
+                            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Alíq. Efetiva CBS</span>
+                            <span className="text-xs font-bold text-purple-600 dark:text-purple-400 tabular-nums">
+                              {taxSummary.cbsEffectiveRate.toFixed(2).replace('.', ',')}%
+                            </span>
+                          </div>
+                          <NfseNumericInput
+                            label="Valor CBS (R$)"
+                            prefix="R$"
+                            value={taxSummary.cbsAmount}
+                            onChange={(val) => {
+                              const nextAmt = val ?? 0;
+                              const factor = 1 - Math.min(100, Math.max(0, overrideCbsReduction)) / 100;
+                              if (taxSummary.ibsCbsBase > 0 && factor > 0) {
+                                const nominal = (nextAmt / taxSummary.ibsCbsBase) * 100 / factor;
+                                setOverrideCbsRate(Number(Math.min(100, nominal).toFixed(4)));
+                              }
+                            }}
+                            className="glass-chat-field"
+                          />
+                        </div>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -2277,9 +2625,18 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                         {formatCurrencyBRL(inv.net_amount)}
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">
-                        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${statusCfg.className}`}>
-                          {statusCfg.label}
-                        </span>
+                        {inv.status === 'rejeitada' && inv.error_message ? (
+                          <Tooltip content={inv.error_message} position="top">
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border cursor-help ${statusCfg.className}`}>
+                              <AlertTriangle size={11} />
+                              {statusCfg.label}
+                            </span>
+                          </Tooltip>
+                        ) : (
+                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${statusCfg.className}`}>
+                            {statusCfg.label}
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap text-right">
                         <div className="inline-flex items-center gap-1">
@@ -2292,12 +2649,13 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                               <Eye size={15} />
                             </button>
                           </Tooltip>
-                          {inv.danfse_pdf_path && (
-                            <Tooltip content="Baixar DANFSe (PDF Oficial)" position="top">
+                          {(inv.danfse_pdf_path || inv.access_key) && (
+                            <Tooltip content="Visualizar / Baixar DANFSe (PDF Oficial)" position="top">
                               <button
                                 type="button"
-                                onClick={() => handleOpenStoredFile(inv.danfse_pdf_path!, 'DANFSe PDF')}
-                                className="p-1.5 rounded-lg text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 transition-colors cursor-pointer"
+                                disabled={loadingDanfseId === inv.id}
+                                onClick={() => handleOpenDanfsePdf(inv)}
+                                className="p-1.5 rounded-lg text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 disabled:opacity-50 transition-colors cursor-pointer"
                               >
                                 <FileDown size={15} />
                               </button>
@@ -2310,7 +2668,13 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                                 onClick={() =>
                                   handleOpenStoredFile(
                                     (inv.xml_nfse_path || inv.xml_dps_path)!,
-                                    inv.xml_nfse_path ? 'XML NFS-e' : 'XML DPS'
+                                    inv.xml_nfse_path ? 'XML NFS-e' : 'XML DPS',
+                                    buildNfseDownloadFileName({
+                                      prefix: inv.xml_nfse_path ? 'NFSe' : 'DPS',
+                                      invoiceNumber: inv.nfse_number || inv.dps_number || 'rascunho',
+                                      recipientName: inv.recipient_name,
+                                      extension: 'xml',
+                                    })
                                   )
                                 }
                                 className="p-1.5 rounded-lg text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-500/10 transition-colors cursor-pointer"
@@ -2319,8 +2683,8 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                               </button>
                             </Tooltip>
                           )}
-                          {inv.status === 'rascunho' && (
-                            <Tooltip content="Editar rascunho" position="top">
+                          {(inv.status === 'rascunho' || inv.status === 'rejeitada') && (
+                            <Tooltip content={inv.status === 'rejeitada' ? 'Corrigir e retransmitir' : 'Editar rascunho'} position="top">
                               <button
                                 type="button"
                                 onClick={() => populateFormFromInvoice(inv, 'edit_draft')}
@@ -2512,9 +2876,41 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
         title="Espelho da NFS-e"
         footer={
           <div className="flex justify-end w-full">
-            <Button variant="secondary" onClick={() => setPreviewInvoice(null)}>
-              Fechar
-            </Button>
+            <div className="flex flex-wrap items-center justify-end gap-2 w-full">
+              {previewInvoice && (previewInvoice.xml_nfse_path || previewInvoice.xml_dps_path) && (
+                <Button
+                  variant="secondary"
+                  icon={<FileCode size={14} />}
+                  onClick={() =>
+                    handleOpenStoredFile(
+                      (previewInvoice.xml_nfse_path || previewInvoice.xml_dps_path)!,
+                      previewInvoice.xml_nfse_path ? 'XML NFS-e' : 'XML DPS',
+                      buildNfseDownloadFileName({
+                        prefix: previewInvoice.xml_nfse_path ? 'NFSe' : 'DPS',
+                        invoiceNumber: previewInvoice.nfse_number || previewInvoice.dps_number || 'rascunho',
+                        recipientName: previewInvoice.recipient_name,
+                        extension: 'xml',
+                      })
+                    )
+                  }
+                >
+                  {previewInvoice.xml_nfse_path ? 'Baixar XML NFS-e' : 'Baixar XML DPS'}
+                </Button>
+              )}
+              {previewInvoice && (previewInvoice.danfse_pdf_path || previewInvoice.access_key) && (
+                <Button
+                  variant="primary"
+                  loading={loadingDanfseId === previewInvoice.id}
+                  icon={<FileDown size={14} />}
+                  onClick={() => handleOpenDanfsePdf(previewInvoice)}
+                >
+                  Visualizar DANFSe (PDF)
+                </Button>
+              )}
+              <Button variant="secondary" onClick={() => setPreviewInvoice(null)}>
+                Fechar
+              </Button>
+            </div>
           </div>
         }
       >
@@ -2558,6 +2954,32 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
               <span className="text-[10px] font-bold uppercase text-slate-400 block mb-1">Descrição</span>
               <p className="whitespace-pre-wrap text-slate-700 dark:text-slate-200">{previewInvoice.service_description}</p>
             </div>
+
+            {(previewInvoice.error_message || previewInvoice.sefin_response_raw?.erros) && (
+              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300 space-y-1.5">
+                <div className="flex items-center gap-1.5 font-bold">
+                  <AlertTriangle size={14} />
+                  <span>Retorno / Rejeição da Sefin Nacional</span>
+                </div>
+                {Array.isArray(previewInvoice.sefin_response_raw?.erros) && previewInvoice.sefin_response_raw.erros.length > 0 ? (
+                  <ul className="space-y-1 list-disc list-inside">
+                    {previewInvoice.sefin_response_raw.erros.map((errItem: any, idx: number) => (
+                      <li key={idx}>
+                        <strong>{errItem.Codigo || errItem.codigo || 'ERR'}:</strong>{' '}
+                        {errItem.Descricao || errItem.descricao}
+                        {(errItem.Complemento || errItem.complemento) && (
+                          <span className="block text-[11px] opacity-90 pl-4 mt-0.5 font-mono break-words">
+                            {errItem.Complemento || errItem.complemento}
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="break-words">{previewInvoice.error_message}</p>
+                )}
+              </div>
+            )}
 
             {previewInvoice.cancellation_reason && (
               <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300">

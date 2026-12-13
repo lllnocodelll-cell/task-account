@@ -31,6 +31,14 @@ export interface NfseTaxCalculationInput {
   irrfBaseOverride?: number | null;
   inssBaseOverride?: number | null;
   csrfBaseOverride?: number | null;
+  ibsUfRate?: number;
+  ibsMunRate?: number;
+  ibsUfReductionPercent?: number;
+  ibsMunReductionPercent?: number;
+  cbsRate?: number;
+  cbsReductionPercent?: number;
+  ibsCbsDeductionValue?: number;
+  ibsCbsBaseOverride?: number | null;
 }
 
 export interface NfseTaxCalculationResult {
@@ -48,10 +56,21 @@ export interface NfseTaxCalculationResult {
   cofinsAmount: number;
   csllAmount: number;
   totalFederalRetained: number;
+  ibsCbsDeductionAmount: number;
+  ibsCbsBase: number;
+  ibsUfEffectiveRate: number;
+  ibsMunEffectiveRate: number;
+  cbsEffectiveRate: number;
+  ibsUfAmount: number;
+  ibsMunAmount: number;
+  ibsTotalAmount: number;
+  cbsAmount: number;
+  ibsCbsTotalAmount: number;
   netAmount: number;
 }
 
 const round2 = (value: number): number => Math.round((value + Number.EPSILON) * 100) / 100;
+const round4 = (value: number): number => Math.round((value + Number.EPSILON) * 10000) / 10000;
 
 export const normalizeDocumentDigits = (doc?: string | null): string =>
   (doc || '').replace(/\D/g, '');
@@ -79,6 +98,32 @@ export const formatCepDisplay = (value: string): string => {
 
 export const formatCurrencyBRL = (value: number): string =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value || 0);
+
+/**
+ * Monta nome padronizado e seguro de arquivo para download de PDF e XML da NFS-e.
+ * Exemplo: NFSe_1_CELSO_ALVES_DE_ANDRADE_JUNIOR.pdf
+ */
+export const buildNfseDownloadFileName = (params: {
+  prefix?: 'NFSe' | 'DPS';
+  invoiceNumber?: string | number | null;
+  recipientName?: string | null;
+  extension: 'pdf' | 'xml';
+}): string => {
+  const prefix = params.prefix || 'NFSe';
+  const safeNumber = String(params.invoiceNumber ?? 'rascunho')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '') || 'rascunho';
+
+  const safeRecipient = (params.recipientName || 'TOMADOR')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9\s-]/g, ' ')
+    .trim()
+    .replace(/\s+/g, '_')
+    .slice(0, 60) || 'TOMADOR';
+
+  return `${prefix}_${safeNumber}_${safeRecipient}.${params.extension}`;
+};
 
 /**
  * Calcula bases, deduções, ISSQN, retenções federais e valor líquido da NFS-e.
@@ -170,6 +215,33 @@ export const calculateNfseTaxes = (input: NfseTaxCalculationInput): NfseTaxCalcu
   const issDeducted = input.issRetained ? issAmount : 0;
   const federalDeducted = input.deductFederalFromNet ? totalFederalRetained : 0;
 
+  // Reforma Tributária (IBS Estadual + IBS Municipal + CBS Federal) com redução de alíquota e exclusões da base
+  const ibsCbsDeductionAmount = round2(
+    Math.min(netAfterDiscount, Math.max(0, Number(input.ibsCbsDeductionValue) || 0))
+  );
+  const computedIbsCbsBase = round2(Math.max(0, netAfterDiscount - ibsCbsDeductionAmount));
+  const ibsCbsBase =
+    input.ibsCbsBaseOverride !== null && input.ibsCbsBaseOverride !== undefined
+      ? round2(Math.max(0, Number(input.ibsCbsBaseOverride) || 0))
+      : computedIbsCbsBase;
+
+  const clampPct = (v?: number) => Math.max(0, Math.min(100, Number(v) || 0));
+  const ibsUfEffectiveRate = round4(
+    Math.max(0, Number(input.ibsUfRate) || 0) * (1 - clampPct(input.ibsUfReductionPercent) / 100)
+  );
+  const ibsMunEffectiveRate = round4(
+    Math.max(0, Number(input.ibsMunRate) || 0) * (1 - clampPct(input.ibsMunReductionPercent) / 100)
+  );
+  const cbsEffectiveRate = round4(
+    Math.max(0, Number(input.cbsRate) || 0) * (1 - clampPct(input.cbsReductionPercent) / 100)
+  );
+
+  const ibsUfAmount = round2(ibsCbsBase * (ibsUfEffectiveRate / 100));
+  const ibsMunAmount = round2(ibsCbsBase * (ibsMunEffectiveRate / 100));
+  const ibsTotalAmount = round2(ibsUfAmount + ibsMunAmount);
+  const cbsAmount = round2(ibsCbsBase * (cbsEffectiveRate / 100));
+  const ibsCbsTotalAmount = round2(ibsTotalAmount + cbsAmount);
+
   const netAmount = round2(Math.max(0, netAfterDiscount - issDeducted - federalDeducted));
 
   return {
@@ -187,6 +259,16 @@ export const calculateNfseTaxes = (input: NfseTaxCalculationInput): NfseTaxCalcu
     cofinsAmount,
     csllAmount,
     totalFederalRetained,
+    ibsCbsDeductionAmount,
+    ibsCbsBase,
+    ibsUfEffectiveRate,
+    ibsMunEffectiveRate,
+    cbsEffectiveRate,
+    ibsUfAmount,
+    ibsMunAmount,
+    ibsTotalAmount,
+    cbsAmount,
+    ibsCbsTotalAmount,
     netAmount,
   };
 };

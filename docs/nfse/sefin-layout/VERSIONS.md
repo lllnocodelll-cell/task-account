@@ -8,7 +8,7 @@ Este diretório centraliza o versionamento oficial do layout da **Declaração d
 
 | Item | Valor |
 | :--- | :--- |
-| **Layout DPS / NFS-e** | `v1.00` (com extensão Reforma Tributária IBS/CBS e Comércio Exterior `comExt`) |
+| **Layout DPS / NFS-e** | `v1.02` (NT 009 — Reforma Tributária IBS/CBS e Comércio Exterior `comExt`) |
 | **Ambiente Homologação (Produção Restrita)** | `https://sefin.producaorestrita.nfse.gov.br/SefinNacional` |
 | **Ambiente Produção** | `https://sefin.nfse.gov.br/SefinNacional` |
 | **Endpoints Principais** | `POST /nfse` (Emissão DPS), `GET /nfse/{chaveAcesso}` (Consulta), `GET /danfse/{chaveAcesso}` (PDF DANFSe), `POST /nfse/{chaveAcesso}/eventos` (Cancelamento `e101101`) |

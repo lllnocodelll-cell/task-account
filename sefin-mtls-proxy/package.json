@@ -5,6 +5,7 @@
   "type": "module",
   "description": "Micro-proxy mTLS (Node.js / OpenSSL TLS 1.2 Renegotiation) para transmissão na API Sefin Nacional (NFS-e)",
   "scripts": {
+    "build": "echo No build step required",
     "start": "node server.mjs"
   },
   "engines": {

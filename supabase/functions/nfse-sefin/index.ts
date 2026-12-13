@@ -21,6 +21,11 @@ const SEFIN_ENDPOINTS = {
   producao: 'https://sefin.nfse.gov.br/SefinNacional',
 } as const;
 
+const ADN_ENDPOINTS = {
+  homologacao: 'https://adn.producaorestrita.nfse.gov.br',
+  producao: 'https://adn.nfse.gov.br',
+} as const;
+
 const jsonResponse = (body: Record<string, unknown>, status = 200) =>
   new Response(JSON.stringify(body), {
     status,
@@ -87,11 +92,19 @@ function extractSefinErrorMessage(payload: any, fallbackStatus: number): string 
   if (!payload) return `Erro HTTP ${fallbackStatus} na Sefin Nacional.`;
   if (Array.isArray(payload.erros) && payload.erros.length > 0) {
     return payload.erros
-      .map((e: any) => `${e.Codigo || e.codigo || 'ERR'}: ${e.Descricao || e.descricao || e.mensagem || JSON.stringify(e)}`)
+      .map((e: any) => {
+        const code = e.Codigo || e.codigo || 'ERR';
+        const desc = e.Descricao || e.descricao || e.mensagem || JSON.stringify(e);
+        const comp = e.Complemento || e.complemento || '';
+        return comp ? `${code}: ${desc} (${comp})` : `${code}: ${desc}`;
+      })
       .join(' | ');
   }
   if (payload.erro) {
-    return `${payload.erro.Codigo || payload.erro.codigo || 'ERR'}: ${payload.erro.Descricao || payload.erro.descricao || JSON.stringify(payload.erro)}`;
+    const code = payload.erro.Codigo || payload.erro.codigo || 'ERR';
+    const desc = payload.erro.Descricao || payload.erro.descricao || JSON.stringify(payload.erro);
+    const comp = payload.erro.Complemento || payload.erro.complemento || '';
+    return comp ? `${code}: ${desc} (${comp})` : `${code}: ${desc}`;
   }
   if (payload.message || payload.mensagem) return String(payload.message || payload.mensagem);
   return `Rejeição Sefin Nacional (HTTP ${fallbackStatus}).`;
@@ -229,6 +242,7 @@ Deno.serve(async (req: Request) => {
     const envKey: 'homologacao' | 'producao' =
       (pattern.environment || invoice.environment) === 'producao' ? 'producao' : 'homologacao';
     const sefinBase = SEFIN_ENDPOINTS[envKey];
+    const adnBase = ADN_ENDPOINTS[envKey];
 
     const { certRow, pem } = await loadActiveCertificatePem({ adminClient, orgId, pattern });
 
@@ -355,10 +369,10 @@ Deno.serve(async (req: Request) => {
           }
         }
 
-        // Baixa PDF oficial do DANFSe na Sefin Nacional
+        // Baixa PDF oficial do DANFSe no servidor ADN da Sefin Nacional
         try {
           const pdfRes = await mtlsRequest({
-            url: `${sefinBase}/danfse/${accessKey}`,
+            url: `${adnBase}/danfse/${accessKey}`,
             method: 'GET',
             cert: pem.certChainPem,
             key: pem.keyPem,
@@ -374,7 +388,7 @@ Deno.serve(async (req: Request) => {
               });
           }
         } catch {
-          // PDF pode ser baixado posteriormente se houver lentidão momentânea
+          // PDF pode ser baixado posteriormente via action 'danfse'
         }
 
         const nowIso = new Date().toISOString();
@@ -432,7 +446,9 @@ Deno.serve(async (req: Request) => {
         const { eventId, xml: unsignedEvt } = buildCancelEventXmlV1({
           environment: envKey,
           accessKey: invoice.access_key,
-          authorDocument: certRow.holder_cnpj || pattern.emitter_cnpj,
+          // No evento e101101 (Cancelamento pelo Prestador), CNPJAutor deve ser sempre o Prestador,
+          // mesmo quando assinado/transmitido pelo Certificado A1 do Contador (Procurador).
+          authorDocument: pattern.emitter_cnpj || invoice.emitter_cnpj,
           cancellationCode,
           reason,
         });
@@ -496,6 +512,62 @@ Deno.serve(async (req: Request) => {
           .eq('org_id', orgId);
 
         return jsonResponse({ ok: true, status: 'cancelada' });
+      }
+
+      // =====================================================
+      // AÇÃO 3: BAIXAR / GERAR DANFSe (PDF OFICIAL NO ADN)
+      // =====================================================
+      if (action === 'danfse') {
+        if (!invoice.access_key) {
+          return jsonResponse(
+            { ok: false, error: 'Esta nota não possui Chave de Acesso autorizada para gerar o DANFSe.' },
+            400
+          );
+        }
+
+        if (invoice.danfse_pdf_path) {
+          return jsonResponse({ ok: true, danfse_pdf_path: invoice.danfse_pdf_path });
+        }
+
+        const pdfRes = await mtlsRequest({
+          url: `${adnBase}/danfse/${invoice.access_key}`,
+          method: 'GET',
+          cert: pem.certChainPem,
+          key: pem.keyPem,
+          headers: { Accept: 'application/pdf' },
+        });
+
+        if (!pdfRes.ok || pdfRes.bodyBytes.length === 0) {
+          return jsonResponse(
+            {
+              ok: false,
+              error: `Não foi possível baixar o DANFSe no ADN Sefin (HTTP ${pdfRes.status}).`,
+            },
+            502
+          );
+        }
+
+        const danfsePdfPath = `${orgId}/invoices/${invoice.id}/danfse_${invoice.access_key}.pdf`;
+        const { error: upErr } = await adminClient.storage
+          .from('nfse-files')
+          .upload(danfsePdfPath, pdfRes.bodyBytes, {
+            contentType: 'application/pdf',
+            upsert: true,
+          });
+        if (upErr) {
+          throw new Error(`Falha ao salvar DANFSe no Storage: ${upErr.message}`);
+        }
+
+        await adminClient
+          .from('nfse_invoices')
+          .update({
+            danfse_pdf_path: danfsePdfPath,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', invoice.id)
+          .eq('org_id', orgId);
+
+        return jsonResponse({ ok: true, danfse_pdf_path: danfsePdfPath });
       }
 
       return jsonResponse({ ok: false, error: `Ação desconhecida: ${action}` }, 400);

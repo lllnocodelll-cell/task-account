@@ -16,7 +16,9 @@ Referência para auditoria de campos entre o layout oficial da **DPS v1.00** e a
 | `nDPS` | Sim | `consume_next_dps_number(...)` | Sequencial atômico (1 a 15 dígitos) |
 | `dCompet` | Sim | `payload_snapshot.dps_competence_date` | Formato `YYYY-MM-DD` |
 | `tpEmit` | Sim | Constante `1` | `1` = Prestador |
+| `finNFSe` | Sim | `nfse_pattern_services.fin_nfse` / `nfse_invoices.fin_nfse` | NT 009: `0`=Regular, `1`=Crédito, `2`=Débito |
 | `cLocEmi` | Sim | `nfse_patterns.emitter_ibge_code` | Código IBGE 7 dígitos do emitente |
+| `indDest` | Sim | `nfse_pattern_recipients.ind_dest` / `nfse_invoices.ind_dest` | NT 009 (após `toma`): `0`=Próprio Tomador, `1`=Diferente |
 
 ---
 
@@ -94,4 +96,4 @@ Referência para auditoria de campos entre o layout oficial da **DPS v1.00** e a
 | `trib/tribFed/vRetIRRF` | Cond. | `nfse_invoices.irrf_amount` | IRRF retido |
 | `trib/tribFed/vRetCSLL` | Cond. | `payload_snapshot.tax_split_amounts.csll_amount` | CSLL retida |
 | `trib/totTrib/pTotTribSN` / `vTotTrib` | Sim | `nfse_invoices.approx_tax_amount` | Tributos aproximados (Lei 12.741 / IBPT) |
-| `IBSCBS` (Reforma Tributária) | Cond. | `payload_snapshot.ibs_cbs` | `CST`, `cClassTrib`, `indOp`, `ibs_rate`, `cbs_rate` |
+| `IBSCBS` (NT 009 v1.02) | Cond. | `payload_snapshot.ibs_cbs` + `recipient_flags.use_consumption` | `indFinal`, `cIndOp`, `valores/trib/gIBSCBS/CST` e `cClassTrib` |

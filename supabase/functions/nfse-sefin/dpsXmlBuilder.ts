@@ -226,7 +226,7 @@ export function buildDpsXmlV1(ctx: DpsBuildContext): { dpsId: string; xml: strin
   const servXml =
     `<serv>` +
     `<locPrest>${tag('cLocPrestacao', cLocPrestacao || emitterIbge)}</locPrest>` +
-    `<cServ>${tag('cTribNac', cTribNac)}${tag('cTribMun', cTribMun)}${tag('xDescServ', invoice.service_description)}${tag('cNBS', cNbs)}</cServ>` +
+    `<cServ>${tag('cTribNac', cTribNac)}${tag('cTribMun', cTribMun)}${tag('cNBS', cNbs)}${tag('xDescServ', invoice.service_description)}</cServ>` +
     comExtXml +
     infoComplXml +
     `</serv>`;
@@ -307,23 +307,31 @@ export function buildDpsXmlV1(ctx: DpsBuildContext): { dpsId: string; xml: strin
     `<trib>${tribMunXml}${tribFedXml}${totTribXml}</trib>` +
     `</valores>`;
 
-  // IBS/CBS (Grupo opcional da Reforma Tributária — incluído quando CST/cClassTrib forem informados)
+  // IBS/CBS (NT 009 v1.02: IBSCBS -> indFinal -> cIndOp -> valores -> trib -> CST / cClassTrib)
   const ibsCbs = snap.ibs_cbs;
   let ibsCbsXml = '';
   if (ibsCbs && (ibsCbs.cst || ibsCbs.cclasstrib)) {
+    const indFinal = snap.recipient_flags?.use_consumption ? '1' : '0';
+    const cIndOp = digitsOnly(ibsCbs.indop);
+    const cstIbs = digitsOnly(ibsCbs.cst);
+    const cClassTrib = digitsOnly(ibsCbs.cclasstrib);
     ibsCbsXml =
       `<IBSCBS>` +
-      tag('CST', ibsCbs.cst) +
-      tag('cClassTrib', ibsCbs.cclasstrib) +
-      tag('indOp', ibsCbs.indop) +
-      (Number(ibsCbs.ibs_rate) > 0 ? tag('pIBS', fmt4(ibsCbs.ibs_rate)) : '') +
-      (Number(ibsCbs.cbs_rate) > 0 ? tag('pCBS', fmt4(ibsCbs.cbs_rate)) : '') +
+      tag('indFinal', indFinal) +
+      tag('cIndOp', cIndOp) +
+      `<valores><trib>` +
+      tag('CST', cstIbs) +
+      tag('cClassTrib', cClassTrib) +
+      `</trib></valores>` +
       `</IBSCBS>`;
   }
 
+  const finNFSe = String(invoice.fin_nfse || service?.fin_nfse || '0');
+  const indDest = String(invoice.ind_dest || recipient?.ind_dest || '0');
+
   const xml =
     `<?xml version="1.0" encoding="UTF-8"?>` +
-    `<DPS xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.00">` +
+    `<DPS xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.02">` +
     `<infDPS Id="${dpsId}">` +
     tag('tpAmb', tpAmb) +
     tag('dhEmi', dhEmi) +
@@ -332,9 +340,11 @@ export function buildDpsXmlV1(ctx: DpsBuildContext): { dpsId: string; xml: strin
     tag('nDPS', String(dpsNumber)) +
     tag('dCompet', dCompet) +
     tag('tpEmit', '1') +
+    tag('finNFSe', finNFSe) +
     tag('cLocEmi', emitterIbge) +
     prestXml +
     tomaXml +
+    tag('indDest', indDest) +
     servXml +
     valoresXml +
     ibsCbsXml +
@@ -352,15 +362,17 @@ export function buildCancelEventXmlV1(params: {
   reason: string;
 }): { eventId: string; xml: string } {
   const tpAmb = params.environment === 'producao' ? '1' : '2';
-  const chNFSe = digitsOnly(params.accessKey);
+  // Na NT 009 (v1.02) a Chave de Acesso de 50 caracteres pode conter letras (alfanumérica)
+  const chNFSe = (params.accessKey || '').trim().toUpperCase().replace(/[^0-9A-Z]/g, '');
   const authorDigits = digitsOnly(params.authorDocument);
   const eventType = '101101';
-  const eventId = `PRE${chNFSe}${eventType}001`;
+  // TSIdPedRegEvt (59 chars): PRE + chNFSe(50) + tipoEvento(6) — sem sufixo nPedRegEvento
+  const eventId = `PRE${chNFSe}${eventType}`;
   const dhEvento = buildEmissionDateTimeIso(null);
 
   const xml =
     `<?xml version="1.0" encoding="UTF-8"?>` +
-    `<pedRegEvento xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.00">` +
+    `<pedRegEvento xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.02">` +
     `<infPedReg Id="${eventId}">` +
     tag('tpAmb', tpAmb) +
     tag('verAplic', 'Contadoor_1.0') +
