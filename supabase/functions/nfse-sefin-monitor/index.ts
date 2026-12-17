@@ -82,27 +82,60 @@ function extractVersion(fileName: string): string | null {
   return dateMatch ? dateMatch[0] : null;
 }
 
-function isRelevantTechnicalLink(href: string): boolean {
-  const lower = href.toLowerCase();
-  const hasRelevantExt = /\.(xlsx|xls|csv|zip|pdf)(\?.*)?$/i.test(lower);
-  if (!hasRelevantExt) return false;
-  return /anexo|schema|xsd|leiaute|indop|correlacao|nbs|servico|nt[_-]?\d|dps|nfse|rtc|ibscbs/.test(lower);
+function canonicalizeSefinFileUrl(rawUrl: string): string {
+  return rawUrl
+    .split('#')[0]
+    .split('?')[0]
+    .replace(/\/@@(?:download|display-file)\/file\/?$/i, '')
+    .replace(/\/view\/?$/i, '');
 }
 
-function extractLinksFromHtml(html: string, baseUrl: string, sourcePage: 'documentacao_atual' | 'rtc'): DiscoveredFile[] {
+function isRelevantTechnicalLink(canonicalUrl: string): boolean {
+  const lower = canonicalUrl.toLowerCase();
+  const hasRelevantExt = /\.(xlsx|xls|csv|zip|pdf)$/i.test(lower);
+  if (!hasRelevantExt) return false;
+  return /anexo|schema|xsd|leiaute|indop|correlacao|nbs|servico|nt[_-]?\d|nota[_-]?tecnica|guia|manual|dps|nfse|rtc|ibscbs/.test(
+    lower
+  );
+}
+
+function extractLinksFromHtml(
+  html: string,
+  baseUrl: string,
+  sourcePage: 'documentacao_atual' | 'rtc'
+): DiscoveredFile[] {
   const found = new Map<string, DiscoveredFile>();
+
+  // O novo portal React/Volto do gov.br serializa URLs com "\u002F" dentro do JSON SSR
+  // e adiciona "/@@download/file" ou "/@@display-file/file" nos links de arquivo.
+  const decodedContent = html
+    .replace(/\\u002[fF]/g, '/')
+    .replace(/\\\//g, '/');
+
+  const rawCandidates = new Set<string>();
+
+  // 1. Links tradicionais <a href="...">
   const hrefRegex = /href\s*=\s*["']([^"']+)["']/gi;
   let match: RegExpExecArray | null;
+  while ((match = hrefRegex.exec(decodedContent)) !== null) {
+    rawCandidates.add(match[1].trim());
+  }
 
-  while ((match = hrefRegex.exec(html)) !== null) {
-    const rawHref = match[1].trim();
+  // 2. URLs de arquivos do portal gov.br/nfse embutidas no JSON de hidratação SSR (Volto/Plone)
+  const embeddedUrlRegex =
+    /(?:https?:\/\/www\.gov\.br)?\/nfse\/pt-br\/[^"'\s<>\\)]+?\.(?:xlsx|xls|csv|zip|pdf)(?:\/@@(?:download|display-file)\/file|\/view)?/gi;
+  while ((match = embeddedUrlRegex.exec(decodedContent)) !== null) {
+    rawCandidates.add(match[0].trim());
+  }
+
+  for (const rawHref of rawCandidates) {
     if (!rawHref || rawHref.startsWith('#') || rawHref.startsWith('mailto:') || rawHref.startsWith('javascript:')) {
       continue;
     }
 
     let resolvedUrl: string;
     try {
-      resolvedUrl = new URL(rawHref, baseUrl).toString().split('#')[0];
+      resolvedUrl = canonicalizeSefinFileUrl(new URL(rawHref, baseUrl).toString());
     } catch {
       continue;
     }
@@ -135,24 +168,19 @@ async function discoverCandidateDocUrls(): Promise<string[]> {
   try {
     const res = await fetch(PARENT_DOCS_URL, {
       headers: {
-        'User-Agent': 'Contadoor-SefinMonitor/1.1 (+https://www.gov.br/nfse)',
+        'User-Agent': 'Contadoor-SefinMonitor/1.2 (+https://www.gov.br/nfse)',
         Accept: 'text/html,application/xhtml+xml',
       },
     });
     if (!res.ok) return [];
-    const html = await res.text();
+    const html = (await res.text()).replace(/\\u002[fF]/g, '/').replace(/\\\//g, '/');
     const candidates = new Set<string>();
-    const hrefRegex = /href\s*=\s*["']([^"']+)["']/gi;
+    const urlRegex = /(?:https?:\/\/www\.gov\.br)?\/nfse\/pt-br\/biblioteca\/documentacao-tecnica\/[a-z0-9_-]+/gi;
     let match: RegExpExecArray | null;
-    while ((match = hrefRegex.exec(html)) !== null) {
+    while ((match = urlRegex.exec(html)) !== null) {
       try {
-        const resolved = new URL(match[1].trim(), PARENT_DOCS_URL).toString().split('#')[0];
-        if (
-          resolved.includes('/biblioteca/documentacao-tecnica/') &&
-          resolved !== PARENT_DOCS_URL &&
-          !resolved.endsWith('/') &&
-          !/\.(css|js|png|jpg|svg|ico)$/i.test(resolved)
-        ) {
+        const resolved = new URL(match[0].trim(), PARENT_DOCS_URL).toString().split('#')[0];
+        if (resolved !== PARENT_DOCS_URL && !/\.(css|js|png|jpg|svg|ico)$/i.test(resolved)) {
           candidates.add(resolved);
         }
       } catch {

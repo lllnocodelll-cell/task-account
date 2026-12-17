@@ -262,6 +262,10 @@ export async function fetchNfsePatterns(orgId: string): Promise<NfsePattern[]> {
     special_tax_regime: row.special_tax_regime || '0',
     dps_series: row.dps_series || '1',
     dps_next_number: Number(row.dps_next_number) || 1,
+    contracted_monthly_qty:
+      row.contracted_monthly_qty !== null && row.contracted_monthly_qty !== undefined && Number(row.contracted_monthly_qty) > 0
+        ? Math.floor(Number(row.contracted_monthly_qty))
+        : null,
     environment: row.environment || 'homologacao',
     transmission_provider: row.transmission_provider === 'integrador' ? 'integrador' : 'sefin_nacional',
     credential_mode: row.credential_mode || 'contador_procuracao',
@@ -324,6 +328,12 @@ export async function saveNfsePattern(params: {
     special_tax_regime: pattern.special_tax_regime || '0',
     dps_series: pattern.dps_series.trim() || '1',
     dps_next_number: Math.max(1, Number(pattern.dps_next_number) || 1),
+    contracted_monthly_qty:
+      pattern.contracted_monthly_qty !== null &&
+      pattern.contracted_monthly_qty !== undefined &&
+      Number(pattern.contracted_monthly_qty) > 0
+        ? Math.floor(Number(pattern.contracted_monthly_qty))
+        : null,
     environment: pattern.environment,
     transmission_provider: pattern.transmission_provider || 'sefin_nacional',
     credential_mode: pattern.credential_mode,

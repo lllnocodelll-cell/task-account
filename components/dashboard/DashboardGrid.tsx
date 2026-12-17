@@ -30,6 +30,7 @@ import { ClientTimeSpentWidget } from './widgets/ClientTimeSpentWidget';
 import { NotesWidget } from './widgets/NotesWidget';
 import { DocumentAuditWidget } from './widgets/DocumentAuditWidget';
 import { SupportAttendanceWidget } from './widgets/SupportAttendanceWidget';
+import { NfseOverviewWidget } from './widgets/NfseOverviewWidget';
 
 const ResponsiveGridLayout = WidthProvider(Responsive);
 
@@ -139,11 +140,16 @@ export const WIDGET_REGISTRY: Record<string, { name: string, component: React.FC
         name: 'TEMPO DE ATENDIMENTO (CHAT)',
         component: SupportAttendanceWidget,
         defaultLayout: { i: 'supportAttendance', x: 0, y: 18, w: 6, h: 8, minW: 4, minH: 6 }
+    },
+    nfseOverview: {
+        name: 'CONTROLE DE NFS-e & FRANQUIAS',
+        component: NfseOverviewWidget,
+        defaultLayout: { i: 'nfseOverview', x: 0, y: 80, w: 12, h: 10, minW: 4, minH: 6 }
     }
 };
 
 const DEFAULT_ACTIVE_WIDGETS = [
-    'collaboratorPerformance', 'clientTimeSpent', 'supportAttendance', 'topSegments', 'statusByUser', 'monthlyEvolution',
+    'collaboratorPerformance', 'clientTimeSpent', 'supportAttendance', 'nfseOverview', 'topSegments', 'statusByUser', 'monthlyEvolution',
     'upcomingDeadlines', 'topTasks', 'documentAlerts', 'documentAudit',
     'clientStatus', 'taxRegimes', 'loggedUsers',
     'notifiedExclusion', 'collaboratorsByDept', 'uncompletedTasks', 'economicIndices', 'operationsCalendar',
@@ -307,7 +313,7 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({ userId, role, orgI
     const scenarioDropdownRef = useRef<HTMLDivElement>(null);
 
     const OPERACIONAL_ALLOWED_WIDGETS = [
-        'clientTimeSpent', 'upcomingDeadlines', 'documentAlerts', 'documentAudit', 'taxRegimes', 
+        'clientTimeSpent', 'nfseOverview', 'upcomingDeadlines', 'documentAlerts', 'documentAudit', 'taxRegimes', 
         'topTasks', 'uncompletedTasks', 'clientStatus', 
         'notifiedExclusion', 'topSegments', 'monthlyEvolution', 'economicIndices', 'operationsCalendar',
         'clientCertificates', 'clientLicenses', 'notes'
@@ -1164,6 +1170,7 @@ const WidgetManagerDrawer: React.FC<WidgetManagerDrawerProps> = ({
             case 'notes': return 'Painel de anotações e lembretes importantes.';
             case 'documentAudit': return 'Controle de documentos deletados.';
             case 'supportAttendance': return 'Gerencie o tempo de atendimento.';
+            case 'nfseOverview': return 'Controle de NFS-e em produção, franquias contratadas, tomadores e evolução mensal.';
             default: return 'Painel informativo customizável.';
         }
     };

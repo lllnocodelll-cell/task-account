@@ -212,6 +212,7 @@ const createInitialPattern = (orgId: string): NfsePattern => {
     special_tax_regime: '0',
     dps_series: '1',
     dps_next_number: 1,
+    contracted_monthly_qty: null,
     environment: 'homologacao',
     transmission_provider: 'sefin_nacional',
     credential_mode: 'contador_procuracao',
@@ -1085,22 +1086,65 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
               </div>
             )}
 
-            {/* Provedor de Transmissão (Arquitetura Híbrida: Sefin Nacional x Integrador) */}
-            <div className="p-3.5 rounded-xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 glass-card-inset">
-              <Select
-                label="Provedor de Transmissão da NFS-e"
-                value={form.transmission_provider || 'sefin_nacional'}
-                onChange={(e) =>
-                  setForm((p) => ({
-                    ...p,
-                    transmission_provider: e.target.value as NfsePattern['transmission_provider'],
-                  }))
-                }
-                options={TRANSMISSION_PROVIDER_OPTIONS}
-                className="glass-chat-field"
-              />
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5">
-                MEI e Simples Nacional em municípios aderentes podem usar a <strong>Sefin Nacional (API Direta)</strong> a custo zero; empresas em prefeituras legadas podem ser roteadas para um <strong>Integrador Externo</strong>.
+            {/* Provedor de Transmissão + Quantidade Mensal Contratada */}
+            <div className="p-3.5 rounded-xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-end">
+                <div className="lg:col-span-8">
+                  <Select
+                    label="Provedor de Transmissão da NFS-e"
+                    value={form.transmission_provider || 'sefin_nacional'}
+                    onChange={(e) =>
+                      setForm((p) => ({
+                        ...p,
+                        transmission_provider: e.target.value as NfsePattern['transmission_provider'],
+                      }))
+                    }
+                    options={TRANSMISSION_PROVIDER_OPTIONS}
+                    className="glass-chat-field"
+                  />
+                </div>
+                <div className="lg:col-span-4">
+                  <div className="flex items-center justify-between gap-1 mb-1">
+                    <label
+                      htmlFor="nfse-contracted-qty"
+                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 truncate"
+                    >
+                      Qtde. Contratada (mês)
+                    </label>
+                    <Tooltip
+                      content="Franquia mensal de NFS-e contratada pelo cliente (considera notas Autorizadas + Canceladas). Deixe vazio para sem limite."
+                      position="top"
+                    >
+                      <span className="text-[10px] font-bold text-indigo-500 dark:text-indigo-400 cursor-help shrink-0">
+                        ?
+                      </span>
+                    </Tooltip>
+                  </div>
+                  <input
+                    id="nfse-contracted-qty"
+                    type="number"
+                    min={0}
+                    step={1}
+                    value={form.contracted_monthly_qty ?? ''}
+                    onChange={(e) => {
+                      const raw = e.target.value.trim();
+                      if (!raw) {
+                        setForm((p) => ({ ...p, contracted_monthly_qty: null }));
+                        return;
+                      }
+                      const parsed = Math.floor(Number(raw));
+                      setForm((p) => ({
+                        ...p,
+                        contracted_monthly_qty: Number.isFinite(parsed) && parsed > 0 ? parsed : null,
+                      }));
+                    }}
+                    placeholder="Sem limite (opcional)"
+                    className="w-full h-10 px-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-all glass-chat-field"
+                  />
+                </div>
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                MEI e Simples Nacional em municípios aderentes podem usar a <strong>Sefin Nacional (API Direta)</strong> a custo zero; a <strong>Qtde. Contratada</strong> alimenta o controle de franquia mensal no Dashboard.
               </p>
             </div>
           </div>

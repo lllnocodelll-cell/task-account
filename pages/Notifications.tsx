@@ -35,6 +35,8 @@ import {
 } from 'lucide-react';
 import { ConfirmModal } from '../components/ui/ConfirmModal';
 import { DrawerBackButton } from '../components/ui/DrawerBackButton';
+import { Select } from '../components/ui/Input';
+import { Tooltip } from '../components/ui/Tooltip';
 
 const PAGE_SIZE = 30;
 
@@ -659,6 +661,8 @@ export const Notifications: React.FC<NotificationsProps> = ({
         }
       } else if (notification.link.includes('/chat') && onNavigateToTab) {
         onNavigateToTab('chat');
+      } else if (notification.link.includes('/nfse') && onNavigateToTab) {
+        onNavigateToTab('nfse');
       } else if (notification.link.includes('/tutorials') && onOpenTutorials) {
         onOpenTutorials();
       }
@@ -681,9 +685,9 @@ export const Notifications: React.FC<NotificationsProps> = ({
   };
 
   return (
-    <div className="space-y-6 max-w-5xl mx-auto">
-      {/* Top Header */}
-      <div className="flex flex-col md:flex-row justify-between md:items-center gap-4 mb-6">
+    <div className="flex flex-col gap-4 max-w-5xl mx-auto h-[calc(100dvh-6.75rem)] md:h-[calc(100dvh-8.25rem)] min-h-[460px]">
+      {/* Top Header (Congelado) */}
+      <div className="shrink-0 flex flex-col md:flex-row justify-between md:items-center gap-3">
         <div className="flex items-center gap-3">
           <DrawerBackButton onClick={handleBack} />
           <div className="p-2 bg-white dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/50 rounded-lg flex-shrink-0 shadow-sm">
@@ -699,8 +703,9 @@ export const Notifications: React.FC<NotificationsProps> = ({
 
         {/* Scope Selector para Gestor */}
         {isGestor && (
-          <div className="flex items-center p-1 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm text-xs font-bold">
+          <div className="flex items-center p-1 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm text-xs font-bold self-start md:self-auto">
             <button
+              type="button"
               onClick={() => handleScopeChange('mine')}
               className={`py-1.5 px-3 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
                 scope === 'mine'
@@ -715,6 +720,7 @@ export const Notifications: React.FC<NotificationsProps> = ({
               </span>
             </button>
             <button
+              type="button"
               onClick={() => handleScopeChange('org')}
               className={`py-1.5 px-3 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
                 scope === 'org'
@@ -731,7 +737,7 @@ export const Notifications: React.FC<NotificationsProps> = ({
           </div>
         )}
 
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {selectedIds.length > 0 && (
             <Button 
               variant="secondary" 
@@ -754,10 +760,10 @@ export const Notifications: React.FC<NotificationsProps> = ({
         </div>
       </div>
 
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-sm flex flex-col">
+      <div className="flex-1 min-h-0 bg-white dark:bg-slate-900 glass-surface border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-sm flex flex-col">
         
-        {/* Search & Category Filter Section */}
-        <div className="p-4 border-b border-slate-200 dark:border-slate-800 space-y-3 bg-slate-50/50 dark:bg-slate-900/40">
+        {/* Search & Category Filter Section (Congelado) */}
+        <div className="shrink-0 p-3.5 sm:p-4 border-b border-slate-200 dark:border-slate-800 space-y-3 bg-slate-50/70 dark:bg-slate-900/60 glass-card-inset">
           {/* Search bar */}
           <div className="relative">
             <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -766,27 +772,30 @@ export const Notifications: React.FC<NotificationsProps> = ({
               value={searchQuery}
               onChange={(e) => handleSearchChange(e.target.value)}
               placeholder="Buscar notificações por título, mensagem ou detalhes..."
-              className="w-full pl-9 pr-9 py-2 bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700/80 rounded-xl text-xs sm:text-sm text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all shadow-sm"
+              className="w-full pl-9 pr-9 py-2 bg-white dark:bg-slate-800/90 glass-chat-field border border-slate-200 dark:border-slate-700/80 rounded-xl text-xs sm:text-sm text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all shadow-sm"
             />
             {searchQuery && (
-              <button 
-                onClick={() => handleSearchChange('')}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5 rounded-full cursor-pointer"
-                title="Limpar busca"
-              >
-                <X size={14} />
-              </button>
+              <Tooltip content="Limpar busca" position="top" className="absolute right-3 top-1/2 -translate-y-1/2">
+                <button 
+                  type="button"
+                  onClick={() => handleSearchChange('')}
+                  className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5 rounded-full cursor-pointer flex items-center justify-center"
+                >
+                  <X size={14} />
+                </button>
+              </Tooltip>
             )}
           </div>
 
           {/* Category Filter Chips */}
           <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
             <button
+              type="button"
               onClick={() => handleCategoryChange('all')}
               className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
                 categoryFilter === 'all' && typeFilter === 'all'
                   ? 'bg-indigo-600 text-white shadow-sm font-bold'
-                  : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700/60 hover:bg-slate-100 dark:hover:bg-slate-750'
+                  : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700/60 hover:bg-slate-100 dark:hover:bg-slate-700'
               }`}
             >
               <Bell size={13} className={categoryFilter === 'all' && typeFilter === 'all' ? 'text-white' : 'text-slate-400'} />
@@ -794,11 +803,12 @@ export const Notifications: React.FC<NotificationsProps> = ({
               <span className="text-[10px] opacity-80">({categoryCounts.all})</span>
             </button>
             <button
+              type="button"
               onClick={() => handleCategoryChange('unread')}
               className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
                 categoryFilter === 'unread'
                   ? 'bg-indigo-600 text-white shadow-sm font-bold'
-                  : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700/60 hover:bg-slate-100 dark:hover:bg-slate-750'
+                  : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700/60 hover:bg-slate-100 dark:hover:bg-slate-700'
               }`}
             >
               <Mail size={13} className={categoryFilter === 'unread' ? 'text-white' : 'text-slate-400'} />
@@ -810,11 +820,12 @@ export const Notifications: React.FC<NotificationsProps> = ({
               )}
             </button>
             <button
+              type="button"
               onClick={() => handleCategoryChange('tasks')}
               className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
                 categoryFilter === 'tasks'
                   ? 'bg-indigo-600 text-white shadow-sm font-bold'
-                  : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700/60 hover:bg-slate-100 dark:hover:bg-slate-750'
+                  : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700/60 hover:bg-slate-100 dark:hover:bg-slate-700'
               }`}
             >
               <Clock size={13} className={categoryFilter === 'tasks' ? 'text-white' : 'text-slate-400'} />
@@ -822,11 +833,12 @@ export const Notifications: React.FC<NotificationsProps> = ({
               <span className="text-[10px] opacity-80">({categoryCounts.tasks})</span>
             </button>
             <button
+              type="button"
               onClick={() => handleCategoryChange('clients')}
               className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
                 categoryFilter === 'clients'
                   ? 'bg-indigo-600 text-white shadow-sm font-bold'
-                  : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700/60 hover:bg-slate-100 dark:hover:bg-slate-750'
+                  : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700/60 hover:bg-slate-100 dark:hover:bg-slate-700'
               }`}
             >
               <Building2 size={13} className={categoryFilter === 'clients' ? 'text-white' : 'text-slate-400'} />
@@ -834,11 +846,12 @@ export const Notifications: React.FC<NotificationsProps> = ({
               <span className="text-[10px] opacity-80">({categoryCounts.clients})</span>
             </button>
             <button
+              type="button"
               onClick={() => handleCategoryChange('tax')}
               className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
                 categoryFilter === 'tax'
                   ? 'bg-indigo-600 text-white shadow-sm font-bold'
-                  : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700/60 hover:bg-slate-100 dark:hover:bg-slate-750'
+                  : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700/60 hover:bg-slate-100 dark:hover:bg-slate-700'
               }`}
             >
               <Scale size={13} className={categoryFilter === 'tax' ? 'text-white' : 'text-slate-400'} />
@@ -846,11 +859,12 @@ export const Notifications: React.FC<NotificationsProps> = ({
               <span className="text-[10px] opacity-80">({categoryCounts.tax})</span>
             </button>
             <button
+              type="button"
               onClick={() => handleCategoryChange('certificates')}
               className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
                 categoryFilter === 'certificates'
                   ? 'bg-indigo-600 text-white shadow-sm font-bold'
-                  : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700/60 hover:bg-slate-100 dark:hover:bg-slate-750'
+                  : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700/60 hover:bg-slate-100 dark:hover:bg-slate-700'
               }`}
             >
               <KeyRound size={13} className={categoryFilter === 'certificates' ? 'text-white' : 'text-slate-400'} />
@@ -858,11 +872,12 @@ export const Notifications: React.FC<NotificationsProps> = ({
               <span className="text-[10px] opacity-80">({categoryCounts.certificates})</span>
             </button>
             <button
+              type="button"
               onClick={() => handleCategoryChange('licenses')}
               className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
                 categoryFilter === 'licenses'
                   ? 'bg-indigo-600 text-white shadow-sm font-bold'
-                  : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700/60 hover:bg-slate-100 dark:hover:bg-slate-750'
+                  : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700/60 hover:bg-slate-100 dark:hover:bg-slate-700'
               }`}
             >
               <ShieldCheck size={13} className={categoryFilter === 'licenses' ? 'text-white' : 'text-slate-400'} />
@@ -870,57 +885,62 @@ export const Notifications: React.FC<NotificationsProps> = ({
               <span className="text-[10px] opacity-80">({categoryCounts.licenses})</span>
             </button>
 
-            {/* Type selector */}
+            {/* Type selector (Design System Select) */}
             <div className="ml-auto flex items-center gap-2">
               <Filter size={13} className="text-slate-400 shrink-0" />
-              <select
-                value={typeFilter}
-                onChange={(e) => handleTypeChange(e.target.value)}
-                className="px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500 shadow-sm truncate max-w-[200px]"
-              >
-                <option value="all">Todos os tipos</option>
-                <option value="task_assigned">Nova Tarefa Atribuída</option>
-                <option value="task_reassigned">Tarefa Transferida</option>
-                <option value="task_concluded">Tarefa Concluída</option>
-                <option value="task_due_soon">Tarefa Próxima do Vencimento</option>
-                <option value="task_overdue">Tarefa Atrasada</option>
-                <option value="client_created">Novo Cliente Cadastrado</option>
-                <option value="client_tax_regime_changed">Regime Tributário Alterado</option>
-                <option value="client_legislation_added">Nova Legislação Vinculada</option>
-                <option value="client_contact_updated">Contato Adicionado / Atualizado</option>
-                <option value="client_address_changed">Mudança de Endereço</option>
-                <option value="certificate_renewed">Certificado Renovado</option>
-                <option value="certificate_updated">Certificado Atualizado</option>
-                <option value="certificate_expired">Certificado Vencido</option>
-                <option value="license_renewed">Licença Renovada</option>
-                <option value="license_updated">Licença Atualizada</option>
-                <option value="license_expiring">Certificado / Licença Expirando</option>
-                <option value="license_expired">Licença Vencida</option>
-                <option value="task_alert">Alertas Fiscais</option>
-                <option value="new_tutorial">Novos Tutoriais</option>
-              </select>
+              <div className="w-44 sm:w-52">
+                <Select
+                  value={typeFilter}
+                  onChange={(e) => handleTypeChange(e.target.value)}
+                  className="!h-8 !py-0 !text-xs glass-chat-field"
+                  options={[
+                    { value: 'all', label: 'Todos os tipos' },
+                    { value: 'task_assigned', label: 'Nova Tarefa Atribuída' },
+                    { value: 'task_reassigned', label: 'Tarefa Transferida' },
+                    { value: 'task_concluded', label: 'Tarefa Concluída' },
+                    { value: 'task_due_soon', label: 'Tarefa Próxima do Vencimento' },
+                    { value: 'task_overdue', label: 'Tarefa Atrasada' },
+                    { value: 'client_created', label: 'Novo Cliente Cadastrado' },
+                    { value: 'client_tax_regime_changed', label: 'Regime Tributário Alterado' },
+                    { value: 'client_legislation_added', label: 'Nova Legislação Vinculada' },
+                    { value: 'client_contact_updated', label: 'Contato Adicionado / Atualizado' },
+                    { value: 'client_address_changed', label: 'Mudança de Endereço' },
+                    { value: 'certificate_renewed', label: 'Certificado Renovado' },
+                    { value: 'certificate_updated', label: 'Certificado Atualizado' },
+                    { value: 'certificate_expired', label: 'Certificado Vencido' },
+                    { value: 'license_renewed', label: 'Licença Renovada' },
+                    { value: 'license_updated', label: 'Licença Atualizada' },
+                    { value: 'license_expiring', label: 'Certificado / Licença Expirando' },
+                    { value: 'license_expired', label: 'Licença Vencida' },
+                    { value: 'task_alert', label: 'Alertas Fiscais' },
+                    { value: 'new_tutorial', label: 'Novos Tutoriais' },
+                  ]}
+                />
+              </div>
 
               {(typeFilter !== 'all' || searchQuery || categoryFilter !== 'all') && (
-                <button
-                  onClick={() => {
-                    setTypeFilter('all');
-                    setCategoryFilter('all');
-                    setSearchQuery('');
-                    setPage(0);
-                    if (userId) fetchNotifications(userId, 0, false, scope, 'all', 'all', '');
-                  }}
-                  className="px-2 py-1 text-[11px] font-bold text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 transition-colors shrink-0 cursor-pointer"
-                  title="Limpar filtros"
-                >
-                  Limpar
-                </button>
+                <Tooltip content="Limpar todos os filtros" position="top">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTypeFilter('all');
+                      setCategoryFilter('all');
+                      setSearchQuery('');
+                      setPage(0);
+                      if (userId) fetchNotifications(userId, 0, false, scope, 'all', 'all', '');
+                    }}
+                    className="px-2 py-1 text-[11px] font-bold text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 transition-colors shrink-0 cursor-pointer"
+                  >
+                    Limpar
+                  </button>
+                </Tooltip>
               )}
             </div>
           </div>
         </div>
 
-        {/* Selection Bar & Stats */}
-        <div className="flex border-b border-slate-200 dark:border-slate-800 px-6 py-3 justify-between items-center bg-white dark:bg-slate-900">
+        {/* Selection Bar & Stats (Congelado) */}
+        <div className="shrink-0 flex border-b border-slate-200 dark:border-slate-800 px-5 sm:px-6 py-2.5 justify-between items-center bg-white dark:bg-slate-900">
           <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
             {loading ? (
               'Carregando notificações...'
@@ -945,14 +965,14 @@ export const Notifications: React.FC<NotificationsProps> = ({
           </div>
         </div>
 
-        {/* List */}
-        <div className="flex-1 divide-y divide-slate-100 dark:divide-slate-800 min-h-[400px]">
+        {/* Área Rolável Exclusiva das Notificações */}
+        <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar divide-y divide-slate-100 dark:divide-slate-800">
           {loading ? (
-            <div className="flex justify-center items-center h-[400px]">
+            <div className="flex justify-center items-center h-full min-h-[260px]">
               <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600"></div>
             </div>
           ) : notifications.length === 0 ? (
-            <div className="flex flex-col items-center justify-center h-[400px] text-slate-400 dark:text-slate-500">
+            <div className="flex flex-col items-center justify-center h-full min-h-[260px] text-slate-400 dark:text-slate-500">
               <Bell size={48} strokeWidth={1.5} className="mb-4 opacity-40" />
               <p className="font-semibold text-slate-600 dark:text-slate-300">Nenhuma notificação encontrada.</p>
               <p className="text-xs text-slate-400 mt-1">
@@ -1026,68 +1046,77 @@ export const Notifications: React.FC<NotificationsProps> = ({
 
                 <div className="flex flex-col gap-2 shrink-0 ml-4 border-l pl-4 border-slate-100 dark:border-slate-800 justify-center">
                   {notification.link && !isLicenseType(notification.type, notification.title, notification.message) && (
-                    <button 
-                      onClick={(e) => { e.stopPropagation(); handleNotificationClick(notification); }}
-                      className="p-2 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-500/10 rounded-lg transition-colors cursor-pointer" 
-                      title="Acessar item relacionado"
-                    >
-                      <ExternalLink size={18} />
-                    </button>
+                    <Tooltip content="Acessar item relacionado" position="left">
+                      <button 
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); handleNotificationClick(notification); }}
+                        className="p-2 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-500/10 rounded-lg transition-colors cursor-pointer" 
+                      >
+                        <ExternalLink size={18} />
+                      </button>
+                    </Tooltip>
                   )}
                   {!notification.read ? (
-                    <button 
-                      onClick={(e) => { e.stopPropagation(); markAsRead(notification.id); }}
-                      className="p-2 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-500/10 rounded-lg transition-colors cursor-pointer" 
-                      title="Marcar como lida"
-                    >
-                      <MailOpen size={18} />
-                    </button>
+                    <Tooltip content="Marcar como lida" position="left">
+                      <button 
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); markAsRead(notification.id); }}
+                        className="p-2 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-500/10 rounded-lg transition-colors cursor-pointer" 
+                      >
+                        <MailOpen size={18} />
+                      </button>
+                    </Tooltip>
                   ) : (
-                    <button 
-                      onClick={(e) => { e.stopPropagation(); markAsUnread(notification.id); }}
-                      className="p-2 text-slate-400 hover:text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-500/10 rounded-lg transition-colors cursor-pointer" 
-                      title="Marcar como não lida"
-                    >
-                      <Mail size={18} />
-                    </button>
+                    <Tooltip content="Marcar como não lida" position="left">
+                      <button 
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); markAsUnread(notification.id); }}
+                        className="p-2 text-slate-400 hover:text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-500/10 rounded-lg transition-colors cursor-pointer" 
+                      >
+                        <Mail size={18} />
+                      </button>
+                    </Tooltip>
                   )}
-                  <button 
-                    onClick={(e) => { e.stopPropagation(); deleteNotification(notification.id); }}
-                    className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-lg transition-colors cursor-pointer" 
-                    title="Excluir notificação"
-                  >
-                    <Trash2 size={18} />
-                  </button>
+                  <Tooltip content="Excluir notificação" position="left">
+                    <button 
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); deleteNotification(notification.id); }}
+                      className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-lg transition-colors cursor-pointer" 
+                    >
+                      <Trash2 size={18} />
+                    </button>
+                  </Tooltip>
                 </div>
               </div>
             ))
           )}
-        </div>
 
-        {/* Bottom Pagination / Load More */}
-        {hasMore && (
-          <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40 text-center">
-            <button
-              onClick={handleLoadMore}
-              disabled={loadingMore}
-              className="py-2.5 px-6 text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 bg-white dark:bg-slate-800 hover:bg-indigo-50/80 dark:hover:bg-indigo-500/10 border border-slate-200 dark:border-slate-700 rounded-xl transition-all inline-flex items-center gap-2 shadow-sm disabled:opacity-50 cursor-pointer"
-            >
-              {loadingMore ? (
-                <>
-                  <div className="w-3.5 h-3.5 border-2 border-indigo-600 dark:border-indigo-400 border-t-transparent rounded-full animate-spin" />
-                  <span>Carregando notificações...</span>
-                </>
-              ) : (
-                <>
-                  <span>Carregar mais notificações</span>
-                  <span className="text-[10px] font-normal opacity-75">
-                    ({notifications.length} de {totalCount})
-                  </span>
-                </>
-              )}
-            </button>
-          </div>
-        )}
+          {/* Bottom Pagination / Load More dentro da área rolável */}
+          {hasMore && (
+            <div className="p-4 bg-slate-50/50 dark:bg-slate-900/40 text-center">
+              <button
+                type="button"
+                onClick={handleLoadMore}
+                disabled={loadingMore}
+                className="py-2.5 px-6 text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 bg-white dark:bg-slate-800 hover:bg-indigo-50/80 dark:hover:bg-indigo-500/10 border border-slate-200 dark:border-slate-700 rounded-xl transition-all inline-flex items-center gap-2 shadow-sm disabled:opacity-50 cursor-pointer"
+              >
+                {loadingMore ? (
+                  <>
+                    <div className="w-3.5 h-3.5 border-2 border-indigo-600 dark:border-indigo-400 border-t-transparent rounded-full animate-spin" />
+                    <span>Carregando notificações...</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Carregar mais notificações</span>
+                    <span className="text-[10px] font-normal opacity-75">
+                      ({notifications.length} de {totalCount})
+                    </span>
+                  </>
+                )}
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       <ConfirmModal

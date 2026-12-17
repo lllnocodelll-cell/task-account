@@ -528,7 +528,7 @@ export const ClientStatusWidget: React.FC<Props> = ({ orgId, onRemove }) => {
             key={opt.id}
             type="button"
             onClick={() => applyPreset(opt.id)}
-            className={`px-2 py-0.5 text-[10px] font-bold rounded-md transition-all ${
+            className={`px-2 py-0.5 text-[10px] font-bold rounded-md transition-all cursor-pointer ${
               preset === opt.id
                 ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
@@ -537,25 +537,26 @@ export const ClientStatusWidget: React.FC<Props> = ({ orgId, onRemove }) => {
             {opt.label}
           </button>
         ))}
-
-        <Tooltip
-          content={isFilterExpanded ? 'Ocultar período personalizado' : 'Definir período personalizado'}
-          position="top"
-        >
-          <button
-            type="button"
-            onClick={() => setIsFilterExpanded((prev) => !prev)}
-            className={`p-1 rounded-md transition-all flex items-center justify-center ${
-              isFilterExpanded || preset === 'custom'
-                ? 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400'
-                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-slate-700/60'
-            }`}
-            aria-label="Definir período personalizado"
-          >
-            <Calendar size={12} />
-          </button>
-        </Tooltip>
       </div>
+
+      <Tooltip
+        content={isFilterExpanded ? 'Ocultar período personalizado' : 'Definir período personalizado'}
+        position="top"
+      >
+        <button
+          type="button"
+          onClick={() => setIsFilterExpanded((prev) => !prev)}
+          className={`h-6 px-2 rounded-lg border text-[10px] font-bold transition-all inline-flex items-center gap-1 shadow-xs shrink-0 cursor-pointer ${
+            isFilterExpanded || preset === 'custom'
+              ? 'bg-indigo-50 dark:bg-indigo-500/20 border-indigo-300 dark:border-indigo-500/50 text-indigo-700 dark:text-indigo-300'
+              : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-300 dark:hover:border-indigo-500/50 hover:text-indigo-600 dark:hover:text-indigo-300 hover:bg-indigo-50/40 dark:hover:bg-indigo-500/10'
+          }`}
+          aria-label="Definir período personalizado"
+        >
+          <Calendar size={11} className="text-indigo-500 dark:text-indigo-400 shrink-0" />
+          <span className="hidden sm:inline">Período</span>
+        </button>
+      </Tooltip>
     </div>
   );
 

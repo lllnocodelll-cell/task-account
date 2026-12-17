@@ -368,6 +368,30 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
     return selectedPattern.services.find((s) => s.id === selectedServiceId) || selectedPattern.services[0] || null;
   }, [selectedPattern, selectedServiceId]);
 
+  // Controle de franquia mensal (Autorizadas + Canceladas na competência ativa para o ambiente do padrão)
+  const selectedPatternMonthlyQuota = useMemo(() => {
+    if (!selectedPattern || !selectedPattern.contracted_monthly_qty || selectedPattern.contracted_monthly_qty <= 0) {
+      return null;
+    }
+    const targetComp = normalizeCompetenceToYm(isEmitterFormOpen ? competence : getCurrentCompetence());
+    const contracted = selectedPattern.contracted_monthly_qty;
+    let authorizedCount = 0;
+    let cancelledCount = 0;
+
+    invoices.forEach((inv) => {
+      if (inv.pattern_id !== selectedPattern.id) return;
+      if (inv.environment !== selectedPattern.environment) return;
+      if (normalizeCompetenceToYm(inv.competence) !== targetComp) return;
+      if (inv.status === 'autorizada') authorizedCount++;
+      else if (inv.status === 'cancelada') cancelledCount++;
+    });
+
+    const used = authorizedCount + cancelledCount;
+    const exceeded = Math.max(0, used - contracted);
+    const percent = Math.round((used / contracted) * 100);
+    return { targetComp, contracted, used, authorizedCount, cancelledCount, exceeded, percent };
+  }, [selectedPattern, invoices, competence, isEmitterFormOpen]);
+
   const applyServiceTaxDefaults = (service: NfseServiceItem | null) => {
     if (!service) return;
     setOverrideNature(service.iss_operation_nature || 'tributavel');
@@ -1546,6 +1570,25 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
             <span className="px-2.5 py-1 rounded-full font-mono text-[11px] bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 glass-control-pill">
               DPS {selectedPattern.dps_series}/{selectedPattern.dps_next_number}
             </span>
+            {selectedPatternMonthlyQuota && (
+              <Tooltip
+                content={`Franquia na competência ${selectedPatternMonthlyQuota.targetComp}: ${selectedPatternMonthlyQuota.authorizedCount} autorizada(s) + ${selectedPatternMonthlyQuota.cancelledCount} cancelada(s) de ${selectedPatternMonthlyQuota.contracted} contratada(s)`}
+                position="top"
+              >
+                <span
+                  className={`px-2.5 py-1 rounded-full font-bold text-[10px] border tabular-nums cursor-help ${
+                    selectedPatternMonthlyQuota.used >= selectedPatternMonthlyQuota.contracted
+                      ? 'bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-500/30'
+                      : selectedPatternMonthlyQuota.percent >= 80
+                        ? 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/30'
+                        : 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-500/30'
+                  }`}
+                >
+                  Cota: {selectedPatternMonthlyQuota.used}/{selectedPatternMonthlyQuota.contracted}
+                  {selectedPatternMonthlyQuota.exceeded > 0 ? ` (+${selectedPatternMonthlyQuota.exceeded})` : ''}
+                </span>
+              </Tooltip>
+            )}
             <Button
               size="sm"
               variant="ghost"
@@ -3647,6 +3690,43 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                   </span>
                 )}
               </div>
+
+              {selectedPatternMonthlyQuota && (
+                <div className="pt-2 border-t border-slate-200/80 dark:border-slate-700/70 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="font-semibold text-slate-600 dark:text-slate-300">
+                      Franquia mensal ({selectedPatternMonthlyQuota.targetComp.split('-').reverse().join('/')})
+                    </span>
+                    <span
+                      className={`font-bold tabular-nums ${
+                        selectedPatternMonthlyQuota.used >= selectedPatternMonthlyQuota.contracted
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : selectedPatternMonthlyQuota.percent >= 80
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-emerald-600 dark:text-emerald-400'
+                      }`}
+                    >
+                      {selectedPatternMonthlyQuota.used} / {selectedPatternMonthlyQuota.contracted} notas
+                      {selectedPatternMonthlyQuota.exceeded > 0 && ` (+${selectedPatternMonthlyQuota.exceeded} excedente)`}
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        selectedPatternMonthlyQuota.used >= selectedPatternMonthlyQuota.contracted
+                          ? 'bg-rose-500'
+                          : selectedPatternMonthlyQuota.percent >= 80
+                            ? 'bg-amber-500'
+                            : 'bg-emerald-500'
+                      }`}
+                      style={{ width: `${Math.min(100, selectedPatternMonthlyQuota.percent)}%` }}
+                    />
+                  </div>
+                  <p className="text-[10px] text-slate-400 dark:text-slate-500">
+                    Contabiliza Autorizadas ({selectedPatternMonthlyQuota.authorizedCount}) + Canceladas ({selectedPatternMonthlyQuota.cancelledCount}).
+                  </p>
+                </div>
+              )}
             </div>
           ) : (
             <div className="p-3 rounded-xl bg-slate-50/70 dark:bg-slate-800/30 border border-dashed border-slate-200 dark:border-slate-700 text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-2">

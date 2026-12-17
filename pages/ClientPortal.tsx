@@ -35,7 +35,9 @@ import {
   LayoutList,
   LayoutGrid,
   Building2,
-  Check
+  Check,
+  Archive,
+  ArchiveRestore
 } from 'lucide-react';
 import { supabase } from '../utils/supabaseClient';
 import { Modal } from '../components/ui/Modal';
@@ -120,7 +122,8 @@ export const ClientPortal: React.FC<ClientPortalProps> = ({
   const { addToast } = useToast();
   const [documents, setDocuments] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'all' | 'pending' | 'read'>('all');
+  const [activeTab, setActiveTab] = useState<'all' | 'pending' | 'read' | 'archived'>('all');
+  const [archivingDocId, setArchivingDocId] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCompetence, setSelectedCompetence] = useState('');
   const [selectedSector, setSelectedSector] = useState('');
@@ -340,9 +343,9 @@ export const ClientPortal: React.FC<ClientPortalProps> = ({
     }
   };
 
-  // Notificar contagem de documentos pendentes para o Header e Sidebar
+  // Notificar contagem de documentos pendentes (apenas não arquivados) para o Header e Sidebar
   useEffect(() => {
-    const pendingCount = documents.filter(d => d.status === 'Pendente').length;
+    const pendingCount = documents.filter(d => d.status === 'Pendente' && !d.is_archived).length;
     onPendingDocsCountChange?.(pendingCount);
   }, [documents, onPendingDocsCountChange]);
 
@@ -396,6 +399,41 @@ export const ClientPortal: React.FC<ClientPortalProps> = ({
       fetchDocuments();
     } catch (error) {
       addToast('error', 'Erro', 'Erro ao atualizar pagamento');
+    }
+  };
+
+  const handleArchiveToggle = async (doc: any) => {
+    if (archivingDocId) return;
+    const nextArchived = !doc.is_archived;
+    const archivedAt = nextArchived ? new Date().toISOString() : null;
+
+    setArchivingDocId(doc.id);
+    setDocuments(prev =>
+      prev.map(d => (d.id === doc.id ? { ...d, is_archived: nextArchived, archived_at: archivedAt } : d))
+    );
+
+    try {
+      const { error } = await (supabase as any)
+        .from('client_documents')
+        .update({ is_archived: nextArchived, archived_at: archivedAt })
+        .eq('id', doc.id);
+
+      if (error) throw error;
+      addToast(
+        'success',
+        nextArchived ? 'Documento arquivado' : 'Documento restaurado',
+        nextArchived
+          ? 'O documento foi movido para a aba Arquivados.'
+          : 'O documento voltou para a lista principal.'
+      );
+    } catch (error) {
+      // Rollback otimista em caso de falha
+      setDocuments(prev =>
+        prev.map(d => (d.id === doc.id ? { ...d, is_archived: doc.is_archived, archived_at: doc.archived_at } : d))
+      );
+      addToast('error', 'Erro', 'Não foi possível atualizar o arquivamento do documento.');
+    } finally {
+      setArchivingDocId(null);
     }
   };
 
@@ -487,11 +525,13 @@ export const ClientPortal: React.FC<ClientPortalProps> = ({
   const companyDocs = selectedCompanyId
     ? documents.filter(d => d.client_id === selectedCompanyId)
     : documents;
-  const pendingDocs = companyDocs.filter(d => d.status === 'Pendente');
-  const readDocs = companyDocs.filter(d => d.status === 'Lido');
-  const readPercent = companyDocs.length > 0 ? Math.round((readDocs.length / companyDocs.length) * 100) : 0;
+  const activeCompanyDocs = companyDocs.filter(d => !d.is_archived);
+  const archivedDocs = companyDocs.filter(d => !!d.is_archived);
+  const pendingDocs = activeCompanyDocs.filter(d => d.status === 'Pendente');
+  const readDocs = activeCompanyDocs.filter(d => d.status === 'Lido');
+  const readPercent = activeCompanyDocs.length > 0 ? Math.round((readDocs.length / activeCompanyDocs.length) * 100) : 0;
 
-  // Mapa de dots de vencimento por data (YYYY-MM-DD)
+  // Mapa de dots de vencimento por data (YYYY-MM-DD) — apenas documentos ativos
   const dueDateDotsMap = useMemo(() => {
     const map = new Map<string, {
       total: number;
@@ -500,7 +540,7 @@ export const ClientPortal: React.FC<ClientPortalProps> = ({
       paidCount: number;
     }>();
 
-    companyDocs.forEach(doc => {
+    activeCompanyDocs.forEach(doc => {
       if (!doc.due_date) return;
       const dateKey = doc.due_date;
       const statusInfo = getDueDateStatus(doc.due_date);
@@ -518,7 +558,7 @@ export const ClientPortal: React.FC<ClientPortalProps> = ({
     });
 
     return map;
-  }, [companyDocs]);
+  }, [activeCompanyDocs]);
 
   // Dias para a grade do calendário mensal de vencimento
   const calendarDays = useMemo(() => {
@@ -597,7 +637,11 @@ export const ClientPortal: React.FC<ClientPortalProps> = ({
     const matchesSearch = doc.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
       (doc.clients?.company_name && doc.clients.company_name.toLowerCase().includes(searchTerm.toLowerCase())) ||
       (doc.clients?.trade_name && doc.clients.trade_name.toLowerCase().includes(searchTerm.toLowerCase()));
-    const matchesTab = activeTab === 'all' || (activeTab === 'pending' ? doc.status === 'Pendente' : doc.status === 'Lido');
+    const matchesTab =
+      activeTab === 'archived'
+        ? !!doc.is_archived
+        : !doc.is_archived &&
+          (activeTab === 'all' || (activeTab === 'pending' ? doc.status === 'Pendente' : doc.status === 'Lido'));
     const matchesCompetence = !selectedCompetence || doc.competence_month === selectedCompetence;
     const matchesSector = !selectedSector || doc.sectors?.name === selectedSector;
 
@@ -659,6 +703,42 @@ export const ClientPortal: React.FC<ClientPortalProps> = ({
     ? allMonths.find(m => m.value === selectedCompetence)?.label || selectedCompetence
     : 'TODOS';
 
+  const renderViewModeToggle = (visibilityClass: string) => (
+    <div
+      className={`${visibilityClass} bg-slate-100 dark:bg-slate-950 glass-chat-tab-bar p-1 rounded-xl gap-0.5 shrink-0 border border-slate-200/60 dark:border-slate-800`}
+    >
+      <Tooltip content="Visualizar em Lista" position="bottom">
+        <button
+          type="button"
+          onClick={() => handleViewModeChange('list')}
+          className={`p-1.5 rounded-lg transition-all cursor-pointer ${
+            viewMode === 'list'
+              ? 'bg-white dark:bg-slate-800 glass-chat-tab-active text-indigo-600 dark:text-indigo-400 shadow-sm'
+              : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-300'
+          }`}
+          aria-label="Modo Lista"
+        >
+          <LayoutList size={14} />
+        </button>
+      </Tooltip>
+
+      <Tooltip content="Visualizar em Cards" position="bottom">
+        <button
+          type="button"
+          onClick={() => handleViewModeChange('card')}
+          className={`p-1.5 rounded-lg transition-all cursor-pointer ${
+            viewMode === 'card'
+              ? 'bg-white dark:bg-slate-800 glass-chat-tab-active text-indigo-600 dark:text-indigo-400 shadow-sm'
+              : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-300'
+          }`}
+          aria-label="Modo Cards"
+        >
+          <LayoutGrid size={14} />
+        </button>
+      </Tooltip>
+    </div>
+  );
+
   // ─── Render ───────────────────────────────────────────────────────────────
 
   return (
@@ -719,67 +799,43 @@ export const ClientPortal: React.FC<ClientPortalProps> = ({
       {/* ── Toolbar de Filtros Compacta ── */}
       <div className="bg-white dark:bg-slate-900 glass-surface border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm">
         <div className="p-3 sm:p-4 flex flex-col sm:flex-row gap-3 sm:items-center sm:justify-between border-b border-slate-100 dark:border-slate-800/80">
-          {/* Tabs de status e Alternador de Visualização */}
-          <div className="flex items-center justify-between sm:justify-start gap-2 w-full sm:w-auto">
-            <div className="flex bg-slate-100 dark:bg-slate-950 glass-chat-tab-bar p-1 rounded-xl gap-0.5 shrink-0">
-              {([['all', 'Todos'], ['pending', 'Pendentes'], ['read', 'Lidos']] as const).map(([tab, label]) => (
+          {/* Tabs de status e Alternador de Visualização (desktop) */}
+          <div className="flex items-center justify-between sm:justify-start gap-2 w-full sm:w-auto min-w-0">
+            <div className="flex w-full sm:w-auto min-w-0 bg-slate-100 dark:bg-slate-950 glass-chat-tab-bar p-1 rounded-xl gap-0.5 overflow-x-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
+              {([['all', 'Todos'], ['pending', 'Pendentes'], ['read', 'Lidos'], ['archived', 'Arquivados']] as const).map(([tab, label]) => (
                 <button
                   key={tab}
                   type="button"
                   onClick={() => setActiveTab(tab)}
-                  className={`px-3 sm:px-5 py-1.5 text-[11px] sm:text-xs font-black tracking-tight rounded-lg transition-all cursor-pointer ${
+                  className={`flex-1 sm:flex-none justify-center px-2 sm:px-4 py-1.5 text-[11px] sm:text-xs font-black tracking-tight rounded-lg transition-all cursor-pointer whitespace-nowrap inline-flex items-center ${
                     activeTab === tab
                       ? 'bg-white dark:bg-slate-800 glass-chat-tab-active shadow-md text-indigo-600 dark:text-indigo-400'
                       : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
                   }`}
                 >
+                  {tab === 'archived' && <Archive size={12} className="mr-1 shrink-0 hidden sm:inline" />}
                   {label}
                   {tab === 'pending' && pendingDocs.length > 0 && (
-                    <span className="ml-1.5 bg-amber-500 text-white text-[9px] font-black px-1.5 py-0.5 rounded-full">
+                    <span className="ml-1 sm:ml-1.5 bg-amber-500 text-white text-[9px] font-black px-1.5 py-0.5 rounded-full">
                       {pendingDocs.length}
+                    </span>
+                  )}
+                  {tab === 'archived' && archivedDocs.length > 0 && (
+                    <span className="ml-1 sm:ml-1.5 bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-200 text-[9px] font-black px-1.5 py-0.5 rounded-full">
+                      {archivedDocs.length}
                     </span>
                   )}
                 </button>
               ))}
             </div>
 
-            {/* Alternador de Modo: Lista vs Cards */}
-            <div className="flex bg-slate-100 dark:bg-slate-950 glass-chat-tab-bar p-1 rounded-xl gap-0.5 shrink-0 border border-slate-200/60 dark:border-slate-800">
-              <Tooltip content="Visualizar em Lista" position="bottom">
-                <button
-                  type="button"
-                  onClick={() => handleViewModeChange('list')}
-                  className={`p-1.5 rounded-lg transition-all cursor-pointer ${
-                    viewMode === 'list'
-                      ? 'bg-white dark:bg-slate-800 glass-chat-tab-active text-indigo-600 dark:text-indigo-400 shadow-sm'
-                      : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-300'
-                  }`}
-                  aria-label="Modo Lista"
-                >
-                  <LayoutList size={14} />
-                </button>
-              </Tooltip>
-
-              <Tooltip content="Visualizar em Cards" position="bottom">
-                <button
-                  type="button"
-                  onClick={() => handleViewModeChange('card')}
-                  className={`p-1.5 rounded-lg transition-all cursor-pointer ${
-                    viewMode === 'card'
-                      ? 'bg-white dark:bg-slate-800 glass-chat-tab-active text-indigo-600 dark:text-indigo-400 shadow-sm'
-                      : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-300'
-                  }`}
-                  aria-label="Modo Cards"
-                >
-                  <LayoutGrid size={14} />
-                </button>
-              </Tooltip>
-            </div>
+            {/* Alternador de Modo: Lista vs Cards (no desktop fica ao lado das abas) */}
+            {renderViewModeToggle('hidden sm:flex')}
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap w-full sm:w-auto">
+          <div className="flex items-center gap-2 flex-nowrap w-full sm:w-auto">
             {/* 1. Busca */}
-            <div className="relative flex-1 min-w-[140px]">
+            <div className="relative flex-1 min-w-0 sm:min-w-[160px]">
               <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
@@ -822,6 +878,9 @@ export const ClientPortal: React.FC<ClientPortalProps> = ({
                 )}
               </button>
             </Tooltip>
+
+            {/* Alternador de Modo: Lista vs Cards (no mobile fica na linha da Busca + Filtros) */}
+            {renderViewModeToggle('flex sm:hidden')}
 
             {/* Botão limpar todos os filtros se houver ativo */}
             {(activeFiltersCount > 0 || searchTerm) && (
@@ -941,10 +1000,16 @@ export const ClientPortal: React.FC<ClientPortalProps> = ({
           ) : sortedGroups.length === 0 ? (
             <div className="py-20 text-center">
               <div className="inline-flex items-center justify-center p-6 bg-slate-100 dark:bg-slate-800 glass-card-inset rounded-3xl text-slate-300 dark:text-slate-700 mb-5">
-                <FileText size={40} />
+                {activeTab === 'archived' ? <Archive size={40} /> : <FileText size={40} />}
               </div>
-              <h3 className="text-slate-800 dark:text-white font-bold text-base mb-1">Nenhum documento encontrado</h3>
-              <p className="text-slate-400 text-sm">Ajuste os filtros ou aguarde novos envios do escritório.</p>
+              <h3 className="text-slate-800 dark:text-white font-bold text-base mb-1">
+                {activeTab === 'archived' ? 'Nenhum documento arquivado' : 'Nenhum documento encontrado'}
+              </h3>
+              <p className="text-slate-400 text-sm">
+                {activeTab === 'archived'
+                  ? 'Clique em Arquivar nos documentos já verificados para manter sua lista principal organizada.'
+                  : 'Ajuste os filtros ou aguarde novos envios do escritório.'}
+              </p>
             </div>
           ) : (
             sortedGroups.map(([groupKey, groupDocs]) => {
@@ -1039,7 +1104,12 @@ export const ClientPortal: React.FC<ClientPortalProps> = ({
                                     PAGO
                                   </span>
                                 )}
-                                {isUrgent && (
+                                {doc.is_archived && (
+                                  <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[8px] font-black bg-slate-500 text-white uppercase tracking-widest">
+                                    ARQUIVADO
+                                  </span>
+                                )}
+                                {isUrgent && !doc.is_archived && (
                                   <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[8px] font-black bg-red-500 text-white uppercase tracking-widest animate-pulse">
                                     <TriangleAlert size={8} /> URGENTE
                                   </span>
@@ -1065,6 +1135,7 @@ export const ClientPortal: React.FC<ClientPortalProps> = ({
                                 )}
                                 {doc.status === 'Lido' && (
                                   <button
+                                    type="button"
                                     onClick={() => handleViewProtocol(doc)}
                                     className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 dark:bg-slate-800 glass-control-pill hover:bg-indigo-50 dark:hover:bg-indigo-500/10 text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 border border-slate-200 dark:border-slate-700 hover:border-indigo-200 dark:hover:border-indigo-500/30 rounded-xl text-[11px] font-black transition-all active:scale-95 cursor-pointer"
                                   >
@@ -1072,6 +1143,27 @@ export const ClientPortal: React.FC<ClientPortalProps> = ({
                                     <span className="hidden sm:inline">Protocolo</span>
                                   </button>
                                 )}
+                                <Tooltip content={doc.is_archived ? 'Desarquivar documento' : 'Arquivar documento'} position="top">
+                                  <button
+                                    type="button"
+                                    disabled={archivingDocId === doc.id}
+                                    onClick={() => handleArchiveToggle(doc)}
+                                    className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl border text-[11px] font-black transition-all active:scale-95 disabled:opacity-50 cursor-pointer ${
+                                      doc.is_archived
+                                        ? 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border-indigo-200 dark:border-indigo-500/30 hover:bg-indigo-100 dark:hover:bg-indigo-500/25'
+                                        : 'bg-slate-100 dark:bg-slate-800 glass-control-pill text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-700'
+                                    }`}
+                                  >
+                                    {archivingDocId === doc.id ? (
+                                      <Loader2 size={13} className="animate-spin" />
+                                    ) : doc.is_archived ? (
+                                      <ArchiveRestore size={13} />
+                                    ) : (
+                                      <Archive size={13} />
+                                    )}
+                                    <span className="hidden sm:inline">{doc.is_archived ? 'Restaurar' : 'Arquivar'}</span>
+                                  </button>
+                                </Tooltip>
                                 <button
                                   onClick={() => handleDownload(doc)}
                                   disabled={doc.status === 'Excluído'}
@@ -1133,7 +1225,12 @@ export const ClientPortal: React.FC<ClientPortalProps> = ({
                                         PAGO
                                       </span>
                                     )}
-                                    {isUrgent && (
+                                    {doc.is_archived && (
+                                      <span className="px-1.5 py-0.5 rounded text-[8px] font-black bg-slate-500 text-white uppercase tracking-wider">
+                                        ARQUIVADO
+                                      </span>
+                                    )}
+                                    {isUrgent && !doc.is_archived && (
                                       <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[8px] font-black bg-red-500 text-white uppercase tracking-wider animate-pulse">
                                         <TriangleAlert size={8} /> URGENTE
                                       </span>
@@ -1200,6 +1297,7 @@ export const ClientPortal: React.FC<ClientPortalProps> = ({
                                   {doc.status === 'Lido' && (
                                     <Tooltip content="Ver protocolo e histórico" position="top">
                                       <button
+                                        type="button"
                                         onClick={() => handleViewProtocol(doc)}
                                         className="p-1.5 text-slate-500 hover:text-indigo-600 dark:hover:text-indigo-400 bg-white dark:bg-slate-800 glass-control-pill border border-slate-200 dark:border-slate-700 rounded-lg transition-all cursor-pointer"
                                       >
@@ -1207,6 +1305,27 @@ export const ClientPortal: React.FC<ClientPortalProps> = ({
                                       </button>
                                     </Tooltip>
                                   )}
+
+                                  <Tooltip content={doc.is_archived ? 'Desarquivar documento' : 'Arquivar documento'} position="top">
+                                    <button
+                                      type="button"
+                                      disabled={archivingDocId === doc.id}
+                                      onClick={() => handleArchiveToggle(doc)}
+                                      className={`p-1.5 rounded-lg border transition-all disabled:opacity-50 cursor-pointer ${
+                                        doc.is_archived
+                                          ? 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border-indigo-200 dark:border-indigo-500/30 hover:bg-indigo-100 dark:hover:bg-indigo-500/25'
+                                          : 'text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white bg-white dark:bg-slate-800 glass-control-pill border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                                      }`}
+                                    >
+                                      {archivingDocId === doc.id ? (
+                                        <Loader2 size={14} className="animate-spin" />
+                                      ) : doc.is_archived ? (
+                                        <ArchiveRestore size={14} />
+                                      ) : (
+                                        <Archive size={14} />
+                                      )}
+                                    </button>
+                                  </Tooltip>
                                 </div>
 
                                 <button

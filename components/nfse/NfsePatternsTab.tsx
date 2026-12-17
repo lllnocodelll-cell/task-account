@@ -116,7 +116,7 @@ export const NfsePatternsTab: React.FC<NfsePatternsTabProps> = ({
               <div className="space-y-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span
                         className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${
                           pattern.environment === 'producao'
@@ -129,6 +129,13 @@ export const NfsePatternsTab: React.FC<NfsePatternsTabProps> = ({
                       <span className="text-[10px] font-mono text-slate-400">
                         DPS {pattern.dps_series}/{pattern.dps_next_number}
                       </span>
+                      {pattern.contracted_monthly_qty && pattern.contracted_monthly_qty > 0 && (
+                        <Tooltip content="Quantidade mensal contratada (Autorizadas + Canceladas)" position="top">
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-500/30 cursor-help">
+                            Cota: {pattern.contracted_monthly_qty}/mês
+                          </span>
+                        </Tooltip>
+                      )}
                     </div>
                     <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate mt-2">
                       {pattern.emitter_company_name}

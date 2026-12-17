@@ -158,6 +158,7 @@ export interface NfsePattern {
   special_tax_regime: string;
   dps_series: string;
   dps_next_number: number;
+  contracted_monthly_qty: number | null;
   environment: NfseEnvironment;
   transmission_provider: NfseTransmissionProvider;
 

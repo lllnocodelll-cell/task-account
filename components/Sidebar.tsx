@@ -322,7 +322,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={20} /> },
       { id: 'tasks', label: 'Tarefas', icon: <ListTodo size={20} /> },
       { id: 'clients', label: 'Cadastros', icon: <Users size={20} /> },
-      { id: 'nfse', label: 'NFS-e', icon: <NfseLucideIcon size={20} /> },
       {
         id: 'chat',
         label: 'Chat',
@@ -331,6 +330,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         badgeSupport: unreadCounts.support > 0 ? unreadCounts.support : undefined,
         badgeNotification: unreadCounts.notification > 0 ? unreadCounts.notification : undefined,
       },
+      { id: 'nfse', label: 'NFS-e', icon: <NfseLucideIcon size={20} /> },
     ];
 
   const bottomMenuItems: MenuItemProps[] = [
