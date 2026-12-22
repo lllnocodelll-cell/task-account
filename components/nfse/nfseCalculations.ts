@@ -39,6 +39,8 @@ export interface NfseTaxCalculationInput {
   cbsReductionPercent?: number;
   ibsCbsDeductionValue?: number;
   ibsCbsBaseOverride?: number | null;
+  /** Quando true (Regime Normal / Simples Híbrido), soma IBS e CBS por fora no valor total líquido */
+  addIbsCbsToTotal?: boolean;
 }
 
 export interface NfseTaxCalculationResult {
@@ -66,8 +68,27 @@ export interface NfseTaxCalculationResult {
   ibsTotalAmount: number;
   cbsAmount: number;
   ibsCbsTotalAmount: number;
+  ibsCbsAddedToTotal: boolean;
   netAmount: number;
+  netAmountWithIbsCbs: number;
 }
+
+/**
+ * Define se o IBS e a CBS somam "por fora" no Valor Líquido Total da NFS-e (LC 214/2025 + NT 009):
+ * - MEI e Simples Nacional Tradicional (opSimpNac = me_epp com regApTribSN = '1', tudo no DAS): NÃO somam.
+ * - Simples Nacional Híbrido (regApTribSN = '2' ou '3') e Regime Normal (Lucro Presumido / Lucro Real): SOMAM.
+ */
+export const shouldAddIbsCbsToInvoiceTotal = (params?: {
+  simplesOptant?: 'nao_optante' | 'mei' | 'me_epp' | string | null;
+  simplesApurationRegime?: '1' | '2' | '3' | string | null;
+}): boolean => {
+  const opt = params?.simplesOptant || 'nao_optante';
+  if (opt === 'mei') return false;
+  if (opt === 'me_epp') {
+    return params?.simplesApurationRegime === '2' || params?.simplesApurationRegime === '3';
+  }
+  return true;
+};
 
 const round2 = (value: number): number => Math.round((value + Number.EPSILON) * 100) / 100;
 const round4 = (value: number): number => Math.round((value + Number.EPSILON) * 10000) / 10000;
@@ -242,7 +263,9 @@ export const calculateNfseTaxes = (input: NfseTaxCalculationInput): NfseTaxCalcu
   const cbsAmount = round2(ibsCbsBase * (cbsEffectiveRate / 100));
   const ibsCbsTotalAmount = round2(ibsTotalAmount + cbsAmount);
 
+  const ibsCbsAddedToTotal = Boolean(input.addIbsCbsToTotal);
   const netAmount = round2(Math.max(0, netAfterDiscount - issDeducted - federalDeducted));
+  const netAmountWithIbsCbs = round2(netAmount + (ibsCbsAddedToTotal ? ibsCbsTotalAmount : 0));
 
   return {
     deductionsAmount,
@@ -269,7 +292,9 @@ export const calculateNfseTaxes = (input: NfseTaxCalculationInput): NfseTaxCalcu
     ibsTotalAmount,
     cbsAmount,
     ibsCbsTotalAmount,
+    ibsCbsAddedToTotal,
     netAmount,
+    netAmountWithIbsCbs,
   };
 };
 

@@ -83,6 +83,77 @@ export function buildDpsId(params: {
   return `DPS${cLocEmi}${tpInsc}${nInsc}${serie}${nDps}`;
 }
 
+function buildPartyGroupXml(groupTag: 'interm' | 'dest', party: any): string {
+  if (!party || typeof party !== 'object' || !String(party.legal_name || '').trim()) {
+    return '';
+  }
+
+  const isExterior = party.location_scope === 'exterior';
+  let idXml = '';
+
+  if (isExterior) {
+    const nif = String(party.nif || '').trim();
+    const informNif = party.inform_nif !== false;
+    if (informNif && nif) {
+      idXml = tag('NIF', nif);
+    } else {
+      const reason = String(party.no_nif_reason || '1').trim() || '1';
+      idXml = tag('cNaoNIF', reason);
+    }
+  } else {
+    const docDigits = digitsOnly(party.document_number);
+    if (docDigits.length === 11) {
+      idXml = tag('CPF', docDigits);
+    } else if (docDigits.length === 14) {
+      idXml = tag('CNPJ', docDigits);
+    }
+  }
+
+  const imXml = !isExterior ? tag('IM', digitsOnly(party.municipal_registration)) : '';
+  const xNomeXml = tag('xNome', String(party.legal_name || '').trim());
+
+  let endXml = '';
+  const street = String(party.street || '').trim();
+  const number = String(party.street_number || '').trim() || 'S/N';
+  const complement = String(party.complement || '').trim();
+  const neighborhood = String(party.neighborhood || '').trim();
+  const city = String(party.city || '').trim();
+
+  if (isExterior) {
+    const cPais = String(party.foreign_country_code || '').trim().toUpperCase().slice(0, 2);
+    const cEndPost = String(party.zip_code || '').trim();
+    const xEstProvReg = String(party.foreign_state_province || '').trim();
+    if (cPais.length === 2 && (street || city)) {
+      endXml =
+        `<end>` +
+        `<endExt>${tag('cPais', cPais)}${tag('cEndPost', cEndPost)}${tag('xCidade', city)}${tag('xEstProvReg', xEstProvReg)}</endExt>` +
+        tag('xLgr', street || 'N/A') +
+        tag('nro', number) +
+        tag('xCpl', complement) +
+        tag('xBairro', neighborhood || 'N/A') +
+        `</end>`;
+    }
+  } else {
+    const ibge = digitsOnly(party.ibge_code);
+    const zip = digitsOnly(party.zip_code);
+    if (ibge.length === 7 && zip.length === 8 && street) {
+      endXml =
+        `<end>` +
+        `<endNac>${tag('cMun', ibge)}${tag('CEP', zip)}</endNac>` +
+        tag('xLgr', street) +
+        tag('nro', number) +
+        tag('xCpl', complement) +
+        tag('xBairro', neighborhood || 'Centro') +
+        `</end>`;
+    }
+  }
+
+  const foneXml = tag('fone', digitsOnly(party.phone));
+  const emailXml = tag('email', String(party.email || '').trim());
+
+  return `<${groupTag}>${idXml}${imXml}${xNomeXml}${endXml}${foneXml}${emailXml}</${groupTag}>`;
+}
+
 export function buildDpsXmlV1(ctx: DpsBuildContext): { dpsId: string; xml: string } {
   const { pattern, service, recipient, invoice, dpsNumber } = ctx;
   const snap = invoice.payload_snapshot || {};
@@ -329,6 +400,19 @@ export function buildDpsXmlV1(ctx: DpsBuildContext): { dpsId: string; xml: strin
   const finNFSe = String(invoice.fin_nfse || service?.fin_nfse || '0');
   const indDest = String(invoice.ind_dest || recipient?.ind_dest || '0');
 
+  // Intermediário do Serviço (<interm> — opcional)
+  const intermData = snap.intermediary || (pattern?.has_intermediary ? pattern?.intermediary_data : null);
+  const intermXml = intermData ? buildPartyGroupXml('interm', intermData) : '';
+
+  // Destinatário IBS/CBS (<dest> — exigido na NT 009 v1.02 quando indDest = 1)
+  const destData = indDest === '1' ? (snap.ibs_cbs_dest || recipient?.ibs_cbs_dest || null) : null;
+  if (indDest === '1' && (!destData || !String(destData.legal_name || '').trim())) {
+    throw new Error(
+      'Quando o Destinatário IBS/CBS difere do Adquirente (indDest = 1), é obrigatório preencher os dados do Destinatário.'
+    );
+  }
+  const destXml = indDest === '1' && destData ? buildPartyGroupXml('dest', destData) : '';
+
   const xml =
     `<?xml version="1.0" encoding="UTF-8"?>` +
     `<DPS xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.02">` +
@@ -344,7 +428,9 @@ export function buildDpsXmlV1(ctx: DpsBuildContext): { dpsId: string; xml: strin
     tag('cLocEmi', emitterIbge) +
     prestXml +
     tomaXml +
+    intermXml +
     tag('indDest', indDest) +
+    destXml +
     servXml +
     valoresXml +
     ibsCbsXml +

@@ -12,6 +12,7 @@ import {
   formatCepDisplay,
   formatCpfCnpjDisplay,
   formatCurrencyBRL,
+  shouldAddIbsCbsToInvoiceTotal,
 } from './nfseCalculations';
 
 const formatDateBr = (iso?: string | null): string => {
@@ -589,7 +590,24 @@ export async function downloadDanfsePdf(invoice: NfseInvoice, pattern?: NfsePatt
   doc.setLineWidth(0.25);
   doc.roundedRect(M + 2.5, y - 2.6, W - 5, 9.4, 1.2, 1.2, 'FD');
 
-  drawField(M + 4.5, y + 0.4, 'Valor Líquido da NFS-e', formatCurrencyBRL(invoice.net_amount), c3 - 4, {
+  const ibsCbsAddedToTotal =
+    typeof ibsCbs?.added_to_total === 'boolean'
+      ? ibsCbs.added_to_total
+      : shouldAddIbsCbsToInvoiceTotal({
+          simplesOptant: pattern?.simples_optant,
+          simplesApurationRegime: pattern?.simples_apuration_regime,
+        });
+
+  const serviceNetAmount =
+    snap?.net_amount_before_ibs_cbs !== undefined && snap?.net_amount_before_ibs_cbs !== null
+      ? Number(snap.net_amount_before_ibs_cbs)
+      : Number(invoice.net_amount) || 0;
+
+  const netWithIbsCbs = ibsCbsAddedToTotal
+    ? Math.round((serviceNetAmount + totalIbsCbs) * 100) / 100
+    : serviceNetAmount;
+
+  drawField(M + 4.5, y + 0.4, 'Valor Líquido da NFS-e', formatCurrencyBRL(serviceNetAmount), c3 - 4, {
     bold: true,
     color: [4, 120, 87],
     fontSize: 8.6,
@@ -597,7 +615,7 @@ export async function downloadDanfsePdf(invoice: NfseInvoice, pattern?: NfsePatt
   drawField(M + 4.5 + c3, y + 0.4, 'Total do IBS / CBS', totalIbsCbs > 0 ? formatCurrencyBRL(totalIbsCbs) : '-', c3 - 4, {
     bold: true,
   });
-  drawField(M + 4.5 + c3 * 2, y + 0.4, 'Valor Líquido da NFS-e + IBS/CBS', formatCurrencyBRL(invoice.net_amount), c3 - 4, {
+  drawField(M + 4.5 + c3 * 2, y + 0.4, 'Valor Líquido da NFS-e + IBS/CBS', formatCurrencyBRL(netWithIbsCbs), c3 - 4, {
     bold: true,
     color: [4, 120, 87],
     fontSize: 8.6,

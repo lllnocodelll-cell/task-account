@@ -27,8 +27,8 @@ import {
   FileDown,
   FileCode,
   Loader2,
+  Save,
 } from 'lucide-react';
-import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { Input, SearchableSelect, Select, Textarea } from '../ui/Input';
 import { Toggle } from '../ui/Toggle';
@@ -40,7 +40,11 @@ import { useToast } from '../../contexts/ToastContext';
 import { NfseNumericInput } from './NfseNumericInput';
 import { NfseEmissionTagChips } from './NfseDescriptionTagEditor';
 import { NFSE_FILTER_INPUT_CLASS, NfseTableColumnFilter } from './NfseTableColumnFilter';
+import { NfseCClassTribPicker, NfseCstPicker, NfseIndOpPicker } from './NfseCatalogPickers';
+import { NfseCClassTribItem } from './nfseNationalCatalog';
+import { NfsePartyFields } from './NfsePartyFields';
 import {
+  createEmptyNfsePartyInfo,
   EXPORT_MODE_OPTIONS,
   ISSQN_NATURE_OPTIONS,
   NfseClientOption,
@@ -48,9 +52,11 @@ import {
   NfseInvoice,
   NfseInvoiceStatus,
   NfseOperationNature,
+  NfsePartyInfo,
   NfsePattern,
   NfseServiceItem,
   NO_NIF_REASON_OPTIONS,
+  normalizeNfsePartyInfo,
   PIS_COFINS_CSLL_OPTIONS,
   PisCofinsCsllRetentionType,
   SEFIN_CANCELLATION_REASON_OPTIONS,
@@ -64,6 +70,7 @@ import {
   formatCurrencyBRL,
   normalizeDocumentDigits,
   resolveNfseDescriptionTags,
+  shouldAddIbsCbsToInvoiceTotal,
   suggestDueDateFromDay,
 } from './nfseCalculations';
 import {
@@ -283,6 +290,12 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
   const [overrideSupplyType, setOverrideSupplyType] = useState('prestacao_servico');
   const [overrideIsServiceExport, setOverrideIsServiceExport] = useState(false);
   const [overrideIsUseConsumption, setOverrideIsUseConsumption] = useState(false);
+
+  // Destinatário IBS/CBS (<dest>, quando indDest = 1) e Intermediário do Serviço (<interm>)
+  const [overrideIndDest, setOverrideIndDest] = useState<'0' | '1'>('0');
+  const [ibsCbsDest, setIbsCbsDest] = useState<NfsePartyInfo>(() => createEmptyNfsePartyInfo());
+  const [hasIntermediary, setHasIntermediary] = useState(false);
+  const [intermediaryData, setIntermediaryData] = useState<NfsePartyInfo>(() => createEmptyNfsePartyInfo());
 
   const [selectedServiceId, setSelectedServiceId] = useState<string>('');
   const [competence, setCompetence] = useState<string>(getCurrentCompetence);
@@ -509,6 +522,8 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
       Boolean(recipient?.is_service_export) || defaultService?.iss_operation_nature === 'exportacao'
     );
     setOverrideIsUseConsumption(Boolean(recipient?.is_use_consumption));
+    setOverrideIndDest(recipient?.ind_dest === '1' ? '1' : '0');
+    setIbsCbsDest(normalizeNfsePartyInfo(recipient?.ibs_cbs_dest) || createEmptyNfsePartyInfo());
 
     const suggestedValue = recipient?.default_amount ?? defaultService?.default_amount ?? null;
     setGrossAmount(suggestedValue !== null && suggestedValue !== undefined ? Number(suggestedValue) : null);
@@ -533,6 +548,10 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
     setOverrideSupplyType('prestacao_servico');
     setOverrideIsServiceExport(false);
     setOverrideIsUseConsumption(false);
+    setOverrideIndDest('0');
+    setIbsCbsDest(createEmptyNfsePartyInfo());
+    setHasIntermediary(false);
+    setIntermediaryData(createEmptyNfsePartyInfo());
     setSelectedServiceId('');
     setCompetence(getCurrentCompetence());
     setIssueDate(getTodayIso());
@@ -594,6 +613,8 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
     setConditionalDiscountAmount(0);
     resetManualRecipientFields();
     setShowAdvancedTaxes(true);
+    setHasIntermediary(Boolean(selectedPattern.has_intermediary));
+    setIntermediaryData(normalizeNfsePartyInfo(selectedPattern.intermediary_data) || createEmptyNfsePartyInfo());
 
     if (selectedPattern.recipients.length > 0) {
       setRecipientMode('linked');
@@ -610,6 +631,8 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
       setOverrideSupplyType(firstSvc?.iss_operation_nature === 'exportacao' ? 'exportacao_servico' : 'prestacao_servico');
       setOverrideIsServiceExport(firstSvc?.iss_operation_nature === 'exportacao');
       setOverrideIsUseConsumption(false);
+      setOverrideIndDest('0');
+      setIbsCbsDest(createEmptyNfsePartyInfo());
       setGrossAmount(firstSvc?.default_amount !== null && firstSvc?.default_amount !== undefined ? Number(firstSvc.default_amount) : null);
       setDueDate('');
       setDescriptionTouched(false);
@@ -653,6 +676,15 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
     dueDate,
     descriptionTouched,
   ]);
+
+  const addIbsCbsToTotal = useMemo(
+    () =>
+      shouldAddIbsCbsToInvoiceTotal({
+        simplesOptant: selectedPattern?.simples_optant,
+        simplesApurationRegime: selectedPattern?.simples_apuration_regime,
+      }),
+    [selectedPattern?.simples_optant, selectedPattern?.simples_apuration_regime]
+  );
 
   const taxSummary = useMemo(() => {
     const gross = Number(grossAmount) || 0;
@@ -718,6 +750,7 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
       cbsReductionPercent: overrideCbsReduction,
       ibsCbsDeductionValue: overrideIbsCbsDeductionValue,
       ibsCbsBaseOverride: overrideIbsCbsBase,
+      addIbsCbsToTotal,
     });
   }, [
     selectedPattern,
@@ -748,6 +781,7 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
     overrideCbsReduction,
     overrideIbsCbsDeductionValue,
     overrideIbsCbsBase,
+    addIbsCbsToTotal,
   ]);
 
   const isExportOperation = useMemo(() => {
@@ -872,6 +906,37 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
     }
     if (!serviceDescription.trim()) {
       addToast('warning', 'Descrição obrigatória', 'Informe a descrição dos serviços prestados.');
+      return false;
+    }
+
+    const validateParty = (party: NfsePartyInfo, label: string): boolean => {
+      if (!party.legal_name.trim()) {
+        addToast('warning', `${label} incompleto`, `Informe o Nome / Razão Social do ${label}.`);
+        return false;
+      }
+      if (party.location_scope === 'brasil') {
+        const digits = normalizeDocumentDigits(party.document_number);
+        if (digits.length !== 11 && digits.length !== 14) {
+          addToast('warning', `${label} incompleto`, `Informe um CPF (11 dígitos) ou CNPJ (14 dígitos) válido para o ${label}.`);
+          return false;
+        }
+      } else {
+        if (party.inform_nif && !party.nif.trim()) {
+          addToast('warning', `${label} incompleto`, `Informe o NIF do ${label} ou selecione "Não" em "O NIF será informado?".`);
+          return false;
+        }
+        if (!party.foreign_country_code.trim()) {
+          addToast('warning', `${label} incompleto`, `Selecione o País do ${label}.`);
+          return false;
+        }
+      }
+      return true;
+    };
+
+    if (overrideIndDest === '1' && !validateParty(ibsCbsDest, 'Destinatário IBS/CBS')) {
+      return false;
+    }
+    if (hasIntermediary && !validateParty(intermediaryData, 'Intermediário do Serviço')) {
       return false;
     }
     return true;
@@ -1036,6 +1101,20 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
         : matchedService?.export_foreign_amount ?? null
     );
 
+    const resolvedIndDest = (inv.ind_dest || matchedRecipient?.ind_dest) === '1' ? '1' : '0';
+    setOverrideIndDest(resolvedIndDest);
+    setIbsCbsDest(
+      normalizeNfsePartyInfo(inv.payload_snapshot?.ibs_cbs_dest) ||
+        normalizeNfsePartyInfo(matchedRecipient?.ibs_cbs_dest) ||
+        createEmptyNfsePartyInfo()
+    );
+    const savedInterm = normalizeNfsePartyInfo(inv.payload_snapshot?.intermediary);
+    const patternInterm = matchedPattern.has_intermediary
+      ? normalizeNfsePartyInfo(matchedPattern.intermediary_data)
+      : null;
+    setHasIntermediary(Boolean(savedInterm || patternInterm));
+    setIntermediaryData(savedInterm || patternInterm || createEmptyNfsePartyInfo());
+
     if (mode === 'edit_draft') {
       setEditingDraftId(inv.id);
       setCompetence(inv.competence || getCurrentCompetence());
@@ -1069,7 +1148,7 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
       dps_series: selectedPattern.dps_series,
       dps_number: selectedPattern.dps_next_number,
       fin_nfse: selectedService.fin_nfse || '0',
-      ind_dest: selectedRecipient?.ind_dest || '0',
+      ind_dest: overrideIndDest,
       nfse_number: null,
       access_key: null,
       environment: selectedPattern.environment,
@@ -1100,9 +1179,10 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
       cbs_amount: taxSummary.cbsAmount,
       ibs_cbs_total_amount: taxSummary.ibsCbsTotalAmount,
       pis_cofins_csll_type: overridePisCofinsType,
-      net_amount: taxSummary.netAmount,
+      net_amount: taxSummary.netAmountWithIbsCbs,
       payload_snapshot: {
         dps_competence_date: dpsCompetenceDate,
+        net_amount_before_ibs_cbs: taxSummary.netAmount,
         iss_operation_nature: overrideNature,
         conditional_discount: Number(conditionalDiscountAmount) || 0,
         supply_location: {
@@ -1185,6 +1265,7 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
           cbs_effective_rate: taxSummary.cbsEffectiveRate,
           cbs_amount: taxSummary.cbsAmount,
           total_amount: taxSummary.ibsCbsTotalAmount,
+          added_to_total: taxSummary.ibsCbsAddedToTotal,
         },
         recipient_flags: {
           export: overrideIsServiceExport,
@@ -1196,6 +1277,8 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
           city: recipientMode === 'linked' ? overrideRecipientCity.trim() : manualRecipientCity.trim(),
           state: (recipientMode === 'linked' ? overrideRecipientState : manualRecipientState).trim().toUpperCase(),
         },
+        ibs_cbs_dest: overrideIndDest === '1' ? ibsCbsDest : null,
+        intermediary: hasIntermediary ? intermediaryData : null,
         credential_mode: selectedPattern.credential_mode,
       },
       error_message: null,
@@ -1554,34 +1637,57 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
 
       {/* BLOCO 1: FORMULÁRIO TRAVADO DE EMISSÃO (exibido apenas durante preenchimento / edição) */}
       {isEmitterFormOpen && selectedPattern && (
-      <Card
-        title={editingDraftId ? 'Editando Rascunho de NFS-e' : 'Nova Emissão de NFS-e'}
-        action={
+      <div className="bg-white dark:bg-slate-900 glass-surface border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-sm transition-colors duration-300 flex flex-col h-[calc(100dvh-11.5rem)] md:h-[calc(100dvh-12.5rem)] min-h-[480px]">
+        {/* Cabeçalho congelado refinado */}
+        <div className="shrink-0 px-5 sm:px-6 py-3.5 border-b border-slate-200/90 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/70 glass-card-inset flex flex-wrap justify-between items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 border border-indigo-200/70 dark:border-indigo-500/30 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0 shadow-xs">
+              {editingDraftId ? <FileText size={15} /> : <Send size={14} />}
+            </div>
+            <div className="flex flex-col min-w-0">
+              <div className="flex items-center gap-2">
+                <h3 className="text-[11px] sm:text-xs font-extrabold uppercase tracking-[0.2em] text-slate-700 dark:text-slate-200 leading-none">
+                  {editingDraftId ? 'EDITANDO RASCUNHO DE NFS-E' : 'NOVA EMISSÃO DE NFS-E'}
+                </h3>
+              </div>
+              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate mt-1 leading-none max-w-[260px] sm:max-w-[380px]">
+                {selectedClient?.companyName || selectedPattern.emitter_company_name}
+              </span>
+            </div>
+          </div>
+
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span
-              className={`px-2.5 py-1 rounded-full font-bold uppercase text-[10px] border ${
+              className={`h-7 px-2.5 rounded-lg inline-flex items-center gap-1.5 font-bold uppercase tracking-wider text-[10px] border ${
                 selectedPattern.environment === 'producao'
-                  ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30'
-                  : 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/30'
+                  ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200/90 dark:border-emerald-500/30'
+                  : 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200/90 dark:border-amber-500/30'
               }`}
             >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  selectedPattern.environment === 'producao' ? 'bg-emerald-500' : 'bg-amber-500'
+                }`}
+              />
               {selectedPattern.environment === 'producao' ? 'Produção' : 'Homologação'}
             </span>
-            <span className="px-2.5 py-1 rounded-full font-mono text-[11px] bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 glass-control-pill">
+
+            <span className="h-7 px-2.5 rounded-lg inline-flex items-center font-mono tabular-nums text-[11px] font-semibold bg-white/80 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 border border-slate-200/90 dark:border-slate-700 glass-control-pill">
               DPS {selectedPattern.dps_series}/{selectedPattern.dps_next_number}
             </span>
+
             {selectedPatternMonthlyQuota && (
               <Tooltip
                 content={`Franquia na competência ${selectedPatternMonthlyQuota.targetComp}: ${selectedPatternMonthlyQuota.authorizedCount} autorizada(s) + ${selectedPatternMonthlyQuota.cancelledCount} cancelada(s) de ${selectedPatternMonthlyQuota.contracted} contratada(s)`}
                 position="top"
               >
                 <span
-                  className={`px-2.5 py-1 rounded-full font-bold text-[10px] border tabular-nums cursor-help ${
+                  className={`h-7 px-2.5 rounded-lg inline-flex items-center font-bold text-[10px] border tabular-nums cursor-help ${
                     selectedPatternMonthlyQuota.used >= selectedPatternMonthlyQuota.contracted
-                      ? 'bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-500/30'
+                      ? 'bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-200/90 dark:border-rose-500/30'
                       : selectedPatternMonthlyQuota.percent >= 80
-                        ? 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/30'
-                        : 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-500/30'
+                        ? 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200/90 dark:border-amber-500/30'
+                        : 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-200/90 dark:border-indigo-500/30'
                   }`}
                 >
                   Cota: {selectedPatternMonthlyQuota.used}/{selectedPatternMonthlyQuota.contracted}
@@ -1589,18 +1695,22 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                 </span>
               </Tooltip>
             )}
-            <Button
-              size="sm"
-              variant="ghost"
+
+            <span className="hidden sm:block h-4 w-px bg-slate-200 dark:bg-slate-700/80 mx-0.5" />
+
+            <button
+              type="button"
               onClick={handleCancelEmissionProcess}
-              icon={<X size={14} />}
-              className="text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 glass-control-pill"
+              className="h-7 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-[11px] font-semibold text-rose-600 dark:text-rose-400 bg-rose-50/70 dark:bg-rose-500/10 hover:bg-rose-100 dark:hover:bg-rose-500/20 border border-rose-200/80 dark:border-rose-500/25 transition-colors cursor-pointer"
             >
-              Cancelar Processo
-            </Button>
+              <X size={13} />
+              <span>Cancelar Processo</span>
+            </button>
           </div>
-        }
-      >
+        </div>
+
+        {/* Conteúdo rolável abaixo do cabeçalho fixo */}
+        <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-5 sm:p-6">
             <div className="space-y-5">
               {/* 1. PRESTADOR TRAVADO (Somente leitura após abrir o processo) */}
               <div className="p-4 rounded-xl bg-slate-50/90 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3">
@@ -1610,7 +1720,7 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                       <Building2 size={13} />
                     </span>
                     <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-100">
-                      1. Prestador (Emitente) <span className="text-rose-500">*</span>
+                      Prestador (Emitente) <span className="text-rose-500">*</span>
                     </h4>
                   </div>
                   <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-500/15 px-2.5 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-500/30">
@@ -1664,7 +1774,47 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                 </div>
               </div>
 
-              {/* 2. SEÇÃO - TOMADOR (DESTINATÁRIO) */}
+              {/* 2. SEÇÃO - DATA DE INCIDÊNCIA */}
+              <div className="p-4 rounded-xl bg-slate-50/90 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/80 dark:border-slate-700/70">
+                  <div className="flex items-center gap-2.5">
+                    <span className="w-6 h-6 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border border-indigo-200/80 dark:border-indigo-500/30 flex items-center justify-center shrink-0">
+                      <Calendar size={13} />
+                    </span>
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-100">
+                      Data de Incidência
+                    </h4>
+                  </div>
+                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Emissão, competência fiscal e vencimento
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <Input
+                    label="Data Emissão"
+                    type="date"
+                    value={issueDate}
+                    onChange={(e) => setIssueDate(e.target.value)}
+                    className="glass-chat-field"
+                  />
+                  <Input
+                    label="Competência *"
+                    type="month"
+                    value={competence}
+                    onChange={(e) => setCompetence(e.target.value)}
+                    className="glass-chat-field"
+                  />
+                  <Input
+                    label="Vencimento (tag {vencimento})"
+                    type="date"
+                    value={dueDate}
+                    onChange={(e) => setDueDate(e.target.value)}
+                    className="glass-chat-field"
+                  />
+                </div>
+              </div>
+
+              {/* 3. SEÇÃO - TOMADOR (DESTINATÁRIO) */}
               <div className="p-4 rounded-xl bg-slate-50/90 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/80 dark:border-slate-700/70">
                   <div className="flex items-center gap-2.5">
@@ -1672,7 +1822,7 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                       <Users size={13} />
                     </span>
                     <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-100">
-                      2. Tomador (Destinatário) <span className="text-rose-500">*</span>
+                      Tomador (Destinatário) <span className="text-rose-500">*</span>
                     </h4>
                   </div>
                   <div className="inline-flex p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 glass-chat-tab-bar">
@@ -2022,45 +2172,124 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                     </div>
                   </div>
                 )}
-              </div>
 
-              {/* 3. SEÇÃO - DATAS */}
-              <div className="p-4 rounded-xl bg-slate-50/90 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/80 dark:border-slate-700/70">
-                  <div className="flex items-center gap-2.5">
-                    <span className="w-6 h-6 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border border-indigo-200/80 dark:border-indigo-500/30 flex items-center justify-center shrink-0">
-                      <Calendar size={13} />
-                    </span>
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-100">
-                      3. Datas
-                    </h4>
+                {/* Destinatário IBS/CBS (indDest) + Intermediário do Serviço (<interm>) */}
+                <div className="pt-3 border-t border-slate-200/80 dark:border-slate-700/70 space-y-3">
+                  {/* Pergunta oficial: Destinatário IBS/CBS */}
+                  <div className="rounded-xl bg-white/70 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700/80 glass-chat-item overflow-hidden">
+                    <div className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="min-w-0">
+                        <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 block">
+                          Para fins de apuração do IBS/CBS, o destinatário é o próprio adquirente?
+                        </span>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {overrideIndDest === '0'
+                            ? 'Sim — o destinatário é o mesmo Tomador identificado acima (indDest = 0).'
+                            : 'Não — informe abaixo os dados do destinatário efetivo do serviço (indDest = 1).'}
+                        </span>
+                      </div>
+                      <div className="h-9 w-full sm:w-40 shrink-0 p-1 rounded-lg bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 glass-chat-tab-bar grid grid-cols-2 gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setOverrideIndDest('0')}
+                          className={`rounded-md text-xs font-semibold transition-all cursor-pointer ${
+                            overrideIndDest === '0'
+                              ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-sm glass-chat-tab-active'
+                              : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                          }`}
+                        >
+                          Sim
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setOverrideIndDest('1')}
+                          className={`rounded-md text-xs font-semibold transition-all cursor-pointer ${
+                            overrideIndDest === '1'
+                              ? 'bg-white dark:bg-slate-900 text-purple-600 dark:text-purple-400 shadow-sm glass-chat-tab-active'
+                              : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                          }`}
+                        >
+                          Não
+                        </button>
+                      </div>
+                    </div>
+
+                    <div
+                      aria-hidden={overrideIndDest !== '1'}
+                      className={`grid transition-[grid-template-rows,opacity] duration-300 ease-in-out ${
+                        overrideIndDest === '1'
+                          ? 'grid-rows-[1fr] opacity-100'
+                          : 'grid-rows-[0fr] opacity-0 pointer-events-none'
+                      }`}
+                    >
+                      <div className="overflow-hidden">
+                        <div className="p-3.5 border-t border-slate-200/80 dark:border-slate-700/70 space-y-2.5 bg-slate-50/70 dark:bg-slate-900/35">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-purple-600 dark:text-purple-400 block">
+                            Destinatário para Incidência do IBS e CBS
+                          </span>
+                          <NfsePartyFields
+                            entityLabel="Destinatário IBS/CBS"
+                            value={ibsCbsDest}
+                            onChange={setIbsCbsDest}
+                          />
+                        </div>
+                      </div>
+                    </div>
                   </div>
-                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                    Emissão, competência fiscal e vencimento
-                  </span>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <Input
-                    label="Data Emissão"
-                    type="date"
-                    value={issueDate}
-                    onChange={(e) => setIssueDate(e.target.value)}
-                    className="glass-chat-field"
-                  />
-                  <Input
-                    label="Competência *"
-                    type="month"
-                    value={competence}
-                    onChange={(e) => setCompetence(e.target.value)}
-                    className="glass-chat-field"
-                  />
-                  <Input
-                    label="Vencimento (tag {vencimento})"
-                    type="date"
-                    value={dueDate}
-                    onChange={(e) => setDueDate(e.target.value)}
-                    className="glass-chat-field"
-                  />
+
+                  {/* Seção opcional: Intermediário do Serviço */}
+                  <div className="rounded-xl bg-white/70 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700/80 glass-chat-item overflow-hidden">
+                    <div className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                            Intermediário do Serviço
+                          </span>
+                          {hasIntermediary && intermediaryData.legal_name && (
+                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-500/30 truncate max-w-[220px]">
+                              {intermediaryData.legal_name}
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {hasIntermediary
+                            ? 'Ativo — os dados do intermediário serão enviados na tag <interm> da DPS.'
+                            : 'Opcional — ative apenas se houver pessoa física ou jurídica intermediando o serviço.'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                        <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                          {hasIntermediary ? 'Possui intermediário' : 'Não possui'}
+                        </span>
+                        <Toggle
+                          checked={hasIntermediary}
+                          onChange={(checked) => setHasIntermediary(checked)}
+                        />
+                      </div>
+                    </div>
+
+                    <div
+                      aria-hidden={!hasIntermediary}
+                      className={`grid transition-[grid-template-rows,opacity] duration-300 ease-in-out ${
+                        hasIntermediary
+                          ? 'grid-rows-[1fr] opacity-100'
+                          : 'grid-rows-[0fr] opacity-0 pointer-events-none'
+                      }`}
+                    >
+                      <div className="overflow-hidden">
+                        <div className="p-3.5 border-t border-slate-200/80 dark:border-slate-700/70 space-y-2.5 bg-slate-50/70 dark:bg-slate-900/35">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400 block">
+                            Dados do Intermediário do Serviço
+                          </span>
+                          <NfsePartyFields
+                            entityLabel="Intermediário do Serviço"
+                            value={intermediaryData}
+                            onChange={setIntermediaryData}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -2072,7 +2301,7 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                       <Briefcase size={13} />
                     </span>
                     <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-100">
-                      4. Serviço <span className="text-rose-500">*</span>
+                      Serviço <span className="text-rose-500">*</span>
                     </h4>
                   </div>
                   <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
@@ -2303,6 +2532,7 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden bg-white dark:bg-slate-900/60 glass-card-inset">
                   <button
                     type="button"
+                    aria-expanded={showAdvancedTaxes}
                     onClick={() => setShowAdvancedTaxes(!showAdvancedTaxes)}
                     className="w-full px-4 py-3 flex items-center justify-between gap-3 bg-slate-50/95 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                   >
@@ -2315,7 +2545,7 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                           Cálculos e Impostos
                         </span>
                         <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400">
-                          ISSQN, IRRF, CSRF e INSS — bases, alíquotas e valores calculados
+                          ISSQN, IRRF, CSRF, INSS e IBS/CBS — bases, alíquotas e valores calculados
                         </span>
                       </div>
                     </div>
@@ -2327,13 +2557,26 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                         Retenções: {formatCurrencyBRL(taxSummary.totalFederalRetained)}
                       </span>
                       <span className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-500 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
-                        {showAdvancedTaxes ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                        <ChevronDown
+                          size={15}
+                          className={`transition-transform duration-300 ease-in-out ${
+                            showAdvancedTaxes ? 'rotate-180' : 'rotate-0'
+                          }`}
+                        />
                       </span>
                     </div>
                   </button>
 
-                  {showAdvancedTaxes && (
-                    <div className="p-4 space-y-4 border-t border-slate-200 dark:border-slate-800">
+                  <div
+                    aria-hidden={!showAdvancedTaxes}
+                    className={`grid transition-[grid-template-rows,opacity] duration-300 ease-in-out ${
+                      showAdvancedTaxes
+                        ? 'grid-rows-[1fr] opacity-100'
+                        : 'grid-rows-[0fr] opacity-0 pointer-events-none'
+                    }`}
+                  >
+                    <div className="overflow-hidden">
+                      <div className="p-4 space-y-4 border-t border-slate-200 dark:border-slate-800">
                       {/* SUBCARD 1: ISSQN */}
                       <div className="p-3.5 rounded-xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/80 dark:border-slate-700/70">
@@ -2624,56 +2867,58 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                           </span>
                         </div>
 
-                        {/* Linha 1: Códigos + Base + Exclusões */}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
-                          <div className="lg:col-span-2">
-                            <Input
-                              label="CST IBS/CBS"
-                              value={overrideIbsCbsCst}
-                              onChange={(e) => setOverrideIbsCbsCst(e.target.value)}
-                              placeholder="200"
-                              className="glass-chat-field font-mono"
-                            />
-                          </div>
-                          <div className="lg:col-span-2">
-                            <Input
-                              label="cClassTrib"
-                              value={overrideIbsCbsCclasstrib}
-                              onChange={(e) => setOverrideIbsCbsCclasstrib(e.target.value)}
-                              placeholder="200051"
-                              className="glass-chat-field font-mono"
-                            />
-                          </div>
-                          <div className="lg:col-span-2">
-                            <Input
-                              label="cIndOp"
-                              value={overrideIbsCbsIndop}
-                              onChange={(e) => setOverrideIbsCbsIndop(e.target.value)}
-                              placeholder="100301"
-                              className="glass-chat-field font-mono"
-                            />
-                          </div>
-                          <div className="lg:col-span-3">
-                            <NfseNumericInput
-                              label="Base IBS / CBS (R$)"
-                              prefix="R$"
-                              value={taxSummary.ibsCbsBase}
-                              onChange={(val) => setOverrideIbsCbsBase(val ?? 0)}
-                              className="glass-chat-field"
-                            />
-                          </div>
-                          <div className="lg:col-span-3">
-                            <NfseNumericInput
-                              label="Dedução / Exclusão Base (R$)"
-                              prefix="R$"
-                              value={overrideIbsCbsDeductionValue}
-                              onChange={(val) => {
-                                setOverrideIbsCbsDeductionValue(val ?? 0);
-                                setOverrideIbsCbsBase(null);
-                              }}
-                              className="glass-chat-field"
-                            />
-                          </div>
+                        {/* Linha 1A: Códigos Tributários IBS / CBS (Listas Oficiais Sefin com Correlação) */}
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-start">
+                          <NfseCstPicker
+                            label="CST IBS/CBS"
+                            cTribNac={selectedService?.national_code}
+                            nbsCode={selectedService?.nbs_code}
+                            value={overrideIbsCbsCst}
+                            onChange={(val) => setOverrideIbsCbsCst(val)}
+                            placeholder="Ex.: 000 / 200"
+                          />
+                          <NfseCClassTribPicker
+                            label="Classificação (cClassTrib)"
+                            cTribNac={selectedService?.national_code}
+                            nbsCode={selectedService?.nbs_code}
+                            cst={overrideIbsCbsCst}
+                            value={overrideIbsCbsCclasstrib}
+                            onChange={(val) => setOverrideIbsCbsCclasstrib(val)}
+                            onSelectCClassTrib={(item: NfseCClassTribItem) => {
+                              setOverrideIbsCbsCclasstrib(item.code);
+                              setOverrideIbsCbsCst(item.cst);
+                            }}
+                            placeholder="Ex.: 200051"
+                          />
+                          <NfseIndOpPicker
+                            label="Indicador Oper. (cIndOp)"
+                            cTribNac={selectedService?.national_code}
+                            nbsCode={selectedService?.nbs_code}
+                            value={overrideIbsCbsIndop}
+                            onChange={(val) => setOverrideIbsCbsIndop(val)}
+                            placeholder="Ex.: 100301"
+                          />
+                        </div>
+
+                        {/* Linha 1B: Base + Dedução / Exclusão */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                          <NfseNumericInput
+                            label="Base IBS / CBS (R$)"
+                            prefix="R$"
+                            value={taxSummary.ibsCbsBase}
+                            onChange={(val) => setOverrideIbsCbsBase(val ?? 0)}
+                            className="glass-chat-field"
+                          />
+                          <NfseNumericInput
+                            label="Dedução / Exclusão Base (R$)"
+                            prefix="R$"
+                            value={overrideIbsCbsDeductionValue}
+                            onChange={(val) => {
+                              setOverrideIbsCbsDeductionValue(val ?? 0);
+                              setOverrideIbsCbsBase(null);
+                            }}
+                            className="glass-chat-field"
+                          />
                         </div>
 
                         {/* Linha 2: IBS Estadual */}
@@ -2796,16 +3041,17 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                           />
                         </div>
                       </div>
+                      </div>
                     </div>
-                  )}
+                  </div>
                 </div>
 
                 {/* Resumo de Totais + Ações */}
                 <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 glass-card-inset flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs flex-1">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-4 text-xs flex-1">
                     <div>
                       <span className="text-slate-500 dark:text-slate-400 block">Valor Bruto</span>
-                      <strong className="text-sm text-slate-900 dark:text-white">
+                      <strong className="text-sm text-slate-900 dark:text-white tabular-nums">
                         {formatCurrencyBRL(Number(grossAmount) || 0)}
                       </strong>
                     </div>
@@ -2813,55 +3059,107 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                       <span className="text-slate-500 dark:text-slate-400 block">
                         ISSQN ({overrideIssRate}%{overrideIssRetained ? ' Retido' : ''})
                       </span>
-                      <strong className="text-sm text-slate-900 dark:text-white">
+                      <strong className="text-sm text-slate-900 dark:text-white tabular-nums">
                         {formatCurrencyBRL(taxSummary.issAmount)}
                       </strong>
                     </div>
                     <div>
                       <span className="text-slate-500 dark:text-slate-400 block">Retenções Federais</span>
-                      <strong className="text-sm text-rose-600 dark:text-rose-400">
+                      <strong className="text-sm text-rose-600 dark:text-rose-400 tabular-nums">
                         {formatCurrencyBRL(taxSummary.totalFederalRetained)}
                       </strong>
                     </div>
                     <div>
-                      <span className="text-slate-500 dark:text-slate-400 block">Valor Líquido</span>
-                      <strong className="text-base text-emerald-600 dark:text-emerald-400">
-                        {formatCurrencyBRL(taxSummary.netAmount)}
+                      <Tooltip
+                        content={
+                          taxSummary.ibsCbsAddedToTotal
+                            ? 'Regime Normal / Simples Híbrido: IBS e CBS incidem por fora e somam no total líquido da nota.'
+                            : 'Simples Nacional Tradicional (DAS) / MEI: IBS e CBS não somam no total da nota.'
+                        }
+                        position="top"
+                      >
+                        <span className="text-slate-500 dark:text-slate-400 inline-flex items-center gap-1 cursor-help">
+                          <span>IBS / CBS</span>
+                          <span
+                            className={`text-[9px] font-bold px-1.5 py-0.2 rounded ${
+                              taxSummary.ibsCbsAddedToTotal
+                                ? 'bg-purple-100 dark:bg-purple-500/20 text-purple-700 dark:text-purple-300'
+                                : 'bg-slate-200/80 dark:bg-slate-700/80 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {taxSummary.ibsCbsAddedToTotal ? '+ Total' : 'No DAS'}
+                          </span>
+                        </span>
+                      </Tooltip>
+                      <strong className="text-sm text-purple-600 dark:text-purple-400 block tabular-nums">
+                        {formatCurrencyBRL(taxSummary.ibsCbsTotalAmount)}
+                      </strong>
+                    </div>
+                    <div>
+                      <Tooltip
+                        content={
+                          taxSummary.ibsCbsAddedToTotal && taxSummary.ibsCbsTotalAmount > 0
+                            ? `Serviço líquido (${formatCurrencyBRL(taxSummary.netAmount)}) + IBS/CBS (${formatCurrencyBRL(taxSummary.ibsCbsTotalAmount)})`
+                            : 'Valor líquido final da NFS-e (IBS/CBS não somado neste regime)'
+                        }
+                        position="top"
+                      >
+                        <span className="text-slate-500 dark:text-slate-400 inline-flex items-center gap-1 cursor-help">
+                          <span>Valor Líquido</span>
+                          {taxSummary.ibsCbsAddedToTotal && taxSummary.ibsCbsTotalAmount > 0 && (
+                            <span className="text-[9px] font-bold text-emerald-700 dark:text-emerald-300">
+                              c/ IBS/CBS
+                            </span>
+                          )}
+                        </span>
+                      </Tooltip>
+                      <strong className="text-base text-emerald-600 dark:text-emerald-400 block tabular-nums">
+                        {formatCurrencyBRL(taxSummary.netAmountWithIbsCbs)}
                       </strong>
                     </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2.5 justify-end">
-                    <Button
-                      variant="ghost"
-                      disabled={isSubmitting}
-                      onClick={handleCancelEmissionProcess}
-                      icon={<X size={15} />}
-                      className="glass-control-pill"
-                    >
-                      Cancelar Processo
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      disabled={isSubmitting}
-                      onClick={() => handlePersistInvoice('rascunho')}
-                      icon={<FileText size={15} />}
-                    >
-                      {editingDraftId ? 'Atualizar Rascunho' : 'Salvar Rascunho'}
-                    </Button>
-                    <Button
+                    <Tooltip content="Cancelar emissão" position="top">
+                      <button
+                        type="button"
+                        disabled={isSubmitting}
+                        onClick={handleCancelEmissionProcess}
+                        aria-label="Cancelar emissão"
+                        className="w-10 h-10 rounded-xl inline-flex items-center justify-center bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-500/30 hover:bg-rose-100 dark:hover:bg-rose-500/25 hover:text-rose-700 dark:hover:text-rose-300 transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        <X size={17} />
+                      </button>
+                    </Tooltip>
+
+                    <Tooltip content={editingDraftId ? 'Atualizar rascunho' : 'Salvar rascunho'} position="top">
+                      <button
+                        type="button"
+                        disabled={isSubmitting}
+                        onClick={() => handlePersistInvoice('rascunho')}
+                        aria-label={editingDraftId ? 'Atualizar rascunho' : 'Salvar rascunho'}
+                        className="w-10 h-10 rounded-xl inline-flex items-center justify-center bg-amber-50 dark:bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-200 dark:border-amber-500/30 hover:bg-amber-100 dark:hover:bg-amber-500/25 hover:text-amber-700 dark:hover:text-amber-300 transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        <Save size={17} />
+                      </button>
+                    </Tooltip>
+
+                    <button
+                      type="button"
                       disabled={isSubmitting}
                       onClick={() => {
                         if (validateBeforeSaveOrEmit()) setIsConfirmModalOpen(true);
                       }}
-                      icon={<Send size={15} />}
+                      className="h-10 px-4 rounded-xl inline-flex items-center justify-center gap-2 text-sm font-semibold bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white shadow-sm shadow-emerald-600/20 transition-all cursor-pointer disabled:opacity-50"
                     >
-                      Conferir & Emitir NFS-e
-                    </Button>
+                      <Send size={15} />
+                      <span>Emitir NFS-e</span>
+                    </button>
                   </div>
                 </div>
               </div>
-      </Card>
+        </div>
+      </div>
       )}
 
       {/* BLOCO 2: TABELA DE NOTAS EMITIDAS / RASCUNHOS (estilo flutuante padrão Tarefas, oculta durante preenchimento) */}
@@ -3840,22 +4138,28 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
               </div>
             )}
 
-            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 glass-card-inset grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 glass-card-inset grid grid-cols-2 sm:grid-cols-5 gap-3">
               <div>
                 <span className="text-slate-400 block">Valor Bruto</span>
-                <strong className="text-slate-900 dark:text-white">{formatCurrencyBRL(Number(grossAmount) || 0)}</strong>
+                <strong className="text-slate-900 dark:text-white tabular-nums">{formatCurrencyBRL(Number(grossAmount) || 0)}</strong>
               </div>
               <div>
                 <span className="text-slate-400 block">ISSQN</span>
-                <strong className="text-slate-900 dark:text-white">{formatCurrencyBRL(taxSummary.issAmount)}</strong>
+                <strong className="text-slate-900 dark:text-white tabular-nums">{formatCurrencyBRL(taxSummary.issAmount)}</strong>
               </div>
               <div>
                 <span className="text-slate-400 block">Ret. Federais</span>
-                <strong className="text-rose-600 dark:text-rose-400">{formatCurrencyBRL(taxSummary.totalFederalRetained)}</strong>
+                <strong className="text-rose-600 dark:text-rose-400 tabular-nums">{formatCurrencyBRL(taxSummary.totalFederalRetained)}</strong>
+              </div>
+              <div>
+                <span className="text-slate-400 block">
+                  IBS / CBS ({taxSummary.ibsCbsAddedToTotal ? '+ Total' : 'DAS'})
+                </span>
+                <strong className="text-purple-600 dark:text-purple-400 tabular-nums">{formatCurrencyBRL(taxSummary.ibsCbsTotalAmount)}</strong>
               </div>
               <div>
                 <span className="text-slate-400 block">Valor Líquido</span>
-                <strong className="text-emerald-600 dark:text-emerald-400">{formatCurrencyBRL(taxSummary.netAmount)}</strong>
+                <strong className="text-emerald-600 dark:text-emerald-400 tabular-nums">{formatCurrencyBRL(taxSummary.netAmountWithIbsCbs)}</strong>
               </div>
             </div>
 
@@ -3915,7 +4219,30 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
           </div>
         }
       >
-        {previewInvoice && (
+        {previewInvoice && (() => {
+          const previewPattern = patterns.find((p) => p.id === previewInvoice.pattern_id);
+          const previewIbsSnap = previewInvoice.payload_snapshot?.ibs_cbs;
+          const previewIbsCbsTotal =
+            Number(previewInvoice.ibs_cbs_total_amount ?? previewIbsSnap?.total_amount ?? 0) || 0;
+          const previewIbsCbsAdded =
+            typeof previewIbsSnap?.added_to_total === 'boolean'
+              ? previewIbsSnap.added_to_total
+              : shouldAddIbsCbsToInvoiceTotal({
+                  simplesOptant: previewPattern?.simples_optant,
+                  simplesApurationRegime: previewPattern?.simples_apuration_regime,
+                });
+          const previewServiceNet =
+            previewInvoice.payload_snapshot?.net_amount_before_ibs_cbs !== undefined &&
+            previewInvoice.payload_snapshot?.net_amount_before_ibs_cbs !== null
+              ? Number(previewInvoice.payload_snapshot.net_amount_before_ibs_cbs)
+              : Number(previewInvoice.net_amount) || 0;
+          const previewFinalNet = previewIbsCbsAdded
+            ? Math.round((previewServiceNet + previewIbsCbsTotal) * 100) / 100
+            : previewServiceNet;
+          const previewDest = previewInvoice.payload_snapshot?.ibs_cbs_dest;
+          const previewInterm = previewInvoice.payload_snapshot?.intermediary;
+
+          return (
           <div className="space-y-4 text-xs">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 glass-card-inset">
@@ -3930,24 +4257,101 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
               </div>
             </div>
 
-            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 glass-card-inset grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {(previewDest?.legal_name || previewInterm?.legal_name) && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {previewDest?.legal_name && (
+                  <div className="p-3 rounded-xl bg-purple-50/60 dark:bg-purple-500/10 border border-purple-200/80 dark:border-purple-500/30 glass-card-inset">
+                    <span className="text-[10px] font-bold uppercase text-purple-600 dark:text-purple-400 block">
+                      Destinatário IBS/CBS
+                    </span>
+                    <p className="font-bold text-slate-900 dark:text-white mt-0.5">{previewDest.legal_name}</p>
+                    <p className="font-mono text-slate-500 dark:text-slate-300">
+                      {previewDest.location_scope === 'exterior'
+                        ? previewDest.nif
+                          ? `NIF ${previewDest.nif}`
+                          : `Exterior (${previewDest.foreign_country || previewDest.foreign_country_code || 'Sem NIF'})`
+                        : formatCpfCnpjDisplay(previewDest.document_number)}
+                    </p>
+                  </div>
+                )}
+                {previewInterm?.legal_name && (
+                  <div className="p-3 rounded-xl bg-indigo-50/60 dark:bg-indigo-500/10 border border-indigo-200/80 dark:border-indigo-500/30 glass-card-inset">
+                    <span className="text-[10px] font-bold uppercase text-indigo-600 dark:text-indigo-400 block">
+                      Intermediário do Serviço
+                    </span>
+                    <p className="font-bold text-slate-900 dark:text-white mt-0.5">{previewInterm.legal_name}</p>
+                    <p className="font-mono text-slate-500 dark:text-slate-300">
+                      {previewInterm.location_scope === 'exterior'
+                        ? previewInterm.nif
+                          ? `NIF ${previewInterm.nif}`
+                          : `Exterior (${previewInterm.foreign_country || previewInterm.foreign_country_code || 'Sem NIF'})`
+                        : formatCpfCnpjDisplay(previewInterm.document_number)}
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 glass-card-inset grid grid-cols-2 sm:grid-cols-5 gap-3">
               <div>
                 <span className="text-slate-400 block">Bruto</span>
-                <strong>{formatCurrencyBRL(previewInvoice.gross_amount)}</strong>
+                <strong className="tabular-nums text-slate-900 dark:text-white">{formatCurrencyBRL(previewInvoice.gross_amount)}</strong>
               </div>
               <div>
                 <span className="text-slate-400 block">ISSQN ({previewInvoice.iss_rate}%)</span>
-                <strong>{formatCurrencyBRL(previewInvoice.iss_amount)}</strong>
+                <strong className="tabular-nums text-slate-900 dark:text-white">{formatCurrencyBRL(previewInvoice.iss_amount)}</strong>
               </div>
               <div>
                 <span className="text-slate-400 block">IRRF / INSS / CSRF</span>
-                <strong>
+                <strong className="tabular-nums text-rose-600 dark:text-rose-400">
                   {formatCurrencyBRL(previewInvoice.irrf_amount + previewInvoice.inss_amount + previewInvoice.csrf_amount)}
                 </strong>
               </div>
               <div>
-                <span className="text-slate-400 block">Líquido</span>
-                <strong className="text-emerald-600 dark:text-emerald-400">{formatCurrencyBRL(previewInvoice.net_amount)}</strong>
+                <Tooltip
+                  content={
+                    previewIbsCbsAdded
+                      ? 'Regime Normal / Simples Híbrido: IBS e CBS incidem por fora e somam no total líquido.'
+                      : 'Simples Nacional Tradicional (DAS) / MEI: IBS e CBS não somam no total da nota.'
+                  }
+                  position="top"
+                >
+                  <span className="text-slate-400 inline-flex items-center gap-1 cursor-help">
+                    <span>IBS / CBS</span>
+                    <span
+                      className={`text-[9px] font-bold px-1 py-0.2 rounded ${
+                        previewIbsCbsAdded
+                          ? 'bg-purple-100 dark:bg-purple-500/20 text-purple-700 dark:text-purple-300'
+                          : 'bg-slate-200/80 dark:bg-slate-700/80 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {previewIbsCbsAdded ? '+ Total' : 'DAS'}
+                    </span>
+                  </span>
+                </Tooltip>
+                <strong className="block tabular-nums text-purple-600 dark:text-purple-400">
+                  {formatCurrencyBRL(previewIbsCbsTotal)}
+                </strong>
+              </div>
+              <div>
+                <Tooltip
+                  content={
+                    previewIbsCbsAdded && previewIbsCbsTotal > 0
+                      ? `Serviço líquido (${formatCurrencyBRL(previewServiceNet)}) + IBS/CBS (${formatCurrencyBRL(previewIbsCbsTotal)})`
+                      : 'Valor líquido final da NFS-e'
+                  }
+                  position="top"
+                >
+                  <span className="text-slate-400 inline-flex items-center gap-1 cursor-help">
+                    <span>Líquido</span>
+                    {previewIbsCbsAdded && previewIbsCbsTotal > 0 && (
+                      <span className="text-[9px] font-bold text-emerald-700 dark:text-emerald-300">c/ IBS/CBS</span>
+                    )}
+                  </span>
+                </Tooltip>
+                <strong className="block tabular-nums text-emerald-600 dark:text-emerald-400">
+                  {formatCurrencyBRL(previewFinalNet)}
+                </strong>
               </div>
             </div>
 
@@ -3988,7 +4392,8 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
               </div>
             )}
           </div>
-        )}
+          );
+        })()}
       </Modal>
 
       {/* MODAL DE CANCELAMENTO */}

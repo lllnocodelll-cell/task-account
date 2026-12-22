@@ -6,6 +6,7 @@ import {
   NfsePattern,
   NfseRecipient,
   NfseServiceItem,
+  normalizeNfsePartyInfo,
 } from './nfseTypes';
 import { normalizeDocumentDigits } from './nfseCalculations';
 
@@ -232,6 +233,7 @@ export async function fetchNfsePatterns(orgId: string): Promise<NfsePattern[]> {
       is_use_consumption: Boolean(r.is_use_consumption),
       supply_type: r.supply_type || 'prestacao_servico',
       ind_dest: r.ind_dest || '0',
+      ibs_cbs_dest: normalizeNfsePartyInfo(r.ibs_cbs_dest),
       default_amount: r.default_amount !== null && r.default_amount !== undefined ? Number(r.default_amount) : null,
       default_due_day: r.default_due_day !== null && r.default_due_day !== undefined ? Number(r.default_due_day) : null,
       auto_send_email: Boolean(r.auto_send_email),
@@ -268,6 +270,8 @@ export async function fetchNfsePatterns(orgId: string): Promise<NfsePattern[]> {
         : null,
     environment: row.environment || 'homologacao',
     transmission_provider: row.transmission_provider === 'integrador' ? 'integrador' : 'sefin_nacional',
+    has_intermediary: Boolean(row.has_intermediary),
+    intermediary_data: normalizeNfsePartyInfo(row.intermediary_data),
     credential_mode: row.credential_mode || 'contador_procuracao',
     cert_subject: row.cert_subject || '',
     cert_cnpj: row.cert_cnpj || '',
@@ -336,6 +340,8 @@ export async function saveNfsePattern(params: {
         : null,
     environment: pattern.environment,
     transmission_provider: pattern.transmission_provider || 'sefin_nacional',
+    has_intermediary: Boolean(pattern.has_intermediary),
+    intermediary_data: pattern.has_intermediary && pattern.intermediary_data ? pattern.intermediary_data : null,
     credential_mode: pattern.credential_mode,
     cert_subject: pattern.cert_subject || null,
     cert_cnpj: pattern.cert_cnpj ? normalizeDocumentDigits(pattern.cert_cnpj) : null,
@@ -486,6 +492,7 @@ export async function saveNfsePattern(params: {
     is_use_consumption: Boolean(rec.is_use_consumption),
     supply_type: rec.supply_type || 'prestacao_servico',
     ind_dest: rec.ind_dest || '0',
+    ibs_cbs_dest: rec.ind_dest === '1' && rec.ibs_cbs_dest ? rec.ibs_cbs_dest : null,
     default_amount: rec.default_amount !== null && rec.default_amount !== undefined ? Number(rec.default_amount) : null,
     default_due_day: rec.default_due_day ? Number(rec.default_due_day) : null,
     auto_send_email: Boolean(rec.auto_send_email),

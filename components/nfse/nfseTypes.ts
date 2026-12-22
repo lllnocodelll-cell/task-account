@@ -6,6 +6,87 @@ export type NfseDeductionMode = 'valor' | 'percentual';
 export type NfseCredentialMode = 'certificado_cliente' | 'contador_procuracao' | 'portal_nacional';
 export type NfseTransmissionProvider = 'sefin_nacional' | 'integrador';
 export type NfseDocumentType = 'CNPJ' | 'CPF' | 'NIF';
+export type NfsePartyLocationScope = 'brasil' | 'exterior';
+
+export interface NfsePartyInfo {
+  location_scope: NfsePartyLocationScope;
+  // Brasil
+  document_number: string;
+  municipal_registration: string;
+  // Exterior
+  inform_nif: boolean;
+  nif: string;
+  no_nif_reason: string;
+  // Identificação e contato
+  legal_name: string;
+  phone: string;
+  email: string;
+  // Endereço
+  zip_code: string;
+  street: string;
+  street_number: string;
+  complement: string;
+  neighborhood: string;
+  city: string;
+  state: string;
+  ibge_code: string;
+  foreign_state_province: string;
+  foreign_country: string;
+  foreign_country_code: string;
+}
+
+export const createEmptyNfsePartyInfo = (): NfsePartyInfo => ({
+  location_scope: 'brasil',
+  document_number: '',
+  municipal_registration: '',
+  inform_nif: true,
+  nif: '',
+  no_nif_reason: '1',
+  legal_name: '',
+  phone: '',
+  email: '',
+  zip_code: '',
+  street: '',
+  street_number: '',
+  complement: '',
+  neighborhood: '',
+  city: '',
+  state: '',
+  ibge_code: '',
+  foreign_state_province: '',
+  foreign_country: '',
+  foreign_country_code: '',
+});
+
+export const normalizeNfsePartyInfo = (raw: unknown): NfsePartyInfo | null => {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, any>;
+  const empty = createEmptyNfsePartyInfo();
+  const scope: NfsePartyLocationScope = r.location_scope === 'exterior' ? 'exterior' : 'brasil';
+  return {
+    ...empty,
+    location_scope: scope,
+    document_number: String(r.document_number || ''),
+    municipal_registration: String(r.municipal_registration || ''),
+    inform_nif: r.inform_nif !== undefined ? Boolean(r.inform_nif) : true,
+    nif: String(r.nif || ''),
+    no_nif_reason: String(r.no_nif_reason || '1'),
+    legal_name: String(r.legal_name || ''),
+    phone: String(r.phone || ''),
+    email: String(r.email || ''),
+    zip_code: String(r.zip_code || ''),
+    street: String(r.street || ''),
+    street_number: String(r.street_number || ''),
+    complement: String(r.complement || ''),
+    neighborhood: String(r.neighborhood || ''),
+    city: String(r.city || ''),
+    state: String(r.state || ''),
+    ibge_code: String(r.ibge_code || ''),
+    foreign_state_province: String(r.foreign_state_province || ''),
+    foreign_country: String(r.foreign_country || ''),
+    foreign_country_code: String(r.foreign_country_code || ''),
+  };
+};
 export type NfseInvoiceStatus = 'rascunho' | 'processando' | 'autorizada' | 'rejeitada' | 'cancelada';
 
 export interface NfseCertificateRecord {
@@ -133,6 +214,7 @@ export interface NfseRecipient {
   is_use_consumption: boolean;
   supply_type: string;
   ind_dest: string;
+  ibs_cbs_dest?: NfsePartyInfo | null;
   default_amount: number | null;
   default_due_day: number | null;
   auto_send_email: boolean;
@@ -161,6 +243,8 @@ export interface NfsePattern {
   contracted_monthly_qty: number | null;
   environment: NfseEnvironment;
   transmission_provider: NfseTransmissionProvider;
+  has_intermediary?: boolean;
+  intermediary_data?: NfsePartyInfo | null;
 
   // #4 CREDENCIAIS
   credential_mode: NfseCredentialMode;
@@ -372,6 +456,11 @@ export const PIS_COFINS_CST_OPTIONS: { value: string; label: string }[] = [
 export const NO_NIF_REASON_OPTIONS: { value: string; label: string }[] = [
   { value: '', label: 'Possui NIF (informado acima)' },
   { value: '0', label: '0 - Não informado na nota de origem' },
+  { value: '1', label: '1 - Dispensado do NIF' },
+  { value: '2', label: '2 - Não exigência do NIF' },
+];
+
+export const PARTY_NO_NIF_REASON_OPTIONS: { value: string; label: string }[] = [
   { value: '1', label: '1 - Dispensado do NIF' },
   { value: '2', label: '2 - Não exigência do NIF' },
 ];
