@@ -21,6 +21,7 @@ export interface NfseTaxCalculationInput {
   pisRate?: number;
   cofinsRate?: number;
   csllRate?: number;
+  pisCofinsCst?: string;
   pisCofinsCsllType: PisCofinsCsllRetentionType;
   deductFederalFromNet: boolean;
   recipientDocumentType?: 'CNPJ' | 'CPF' | 'NIF';
@@ -39,12 +40,16 @@ export interface NfseTaxCalculationInput {
   cbsReductionPercent?: number;
   ibsCbsDeductionValue?: number;
   ibsCbsBaseOverride?: number | null;
+  /** Regime do Prestador (opSimpNac / regApTribSN) para regra de base ISSQN zerada no Simples DAS / MEI */
+  simplesOptant?: 'nao_optante' | 'mei' | 'me_epp' | string | null;
+  simplesApurationRegime?: '1' | '2' | '3' | string | null;
   /** Quando true (Regime Normal / Simples Híbrido), soma IBS e CBS por fora no valor total líquido */
   addIbsCbsToTotal?: boolean;
 }
 
 export interface NfseTaxCalculationResult {
   deductionsAmount: number;
+  issBaseApplicable: boolean;
   issBase: number;
   issAmount: number;
   approxTaxAmount: number;
@@ -57,6 +62,9 @@ export interface NfseTaxCalculationResult {
   pisAmount: number;
   cofinsAmount: number;
   csllAmount: number;
+  pisCofinsOwnApplicable: boolean;
+  pisOwnAmount: number;
+  cofinsOwnAmount: number;
   totalFederalRetained: number;
   ibsCbsDeductionAmount: number;
   ibsCbsBase: number;
@@ -72,6 +80,45 @@ export interface NfseTaxCalculationResult {
   netAmount: number;
   netAmountWithIbsCbs: number;
 }
+
+/**
+ * Define se há destaque/cálculo de PIS e COFINS na Apuração Própria (NT 007 — Sefin Nacional):
+ * - SIM (true): somente CSTs tributáveis de apuração própria ('01' Alíquota Básica, '02' Alíquota Diferenciada, '03' Unidade de Medida).
+ * - NÃO (false — zerado/omitido):
+ *   '00' (Nenhum), '04' (Monofásica alíq. zero), '05' (Substituição Tributária),
+ *   '06' (Alíquota Zero), '07' (Isenta), '08' (Sem Incidência), '09' (Suspensão).
+ */
+export const shouldComputePisCofinsOwnApuration = (cst?: string | null): boolean => {
+  const clean = (cst || '00').trim();
+  return clean === '01' || clean === '02' || clean === '03';
+};
+
+/**
+ * Define se a Base de Cálculo do ISSQN (vBC) e o valor de ISSQN devem ser destacados na nota (Sefin Nacional):
+ * - ZERADO (false):
+ *   1) Natureza não tributável (imune, exportacao, nao_incidencia);
+ *   2) MEI (recolhimento fixo no DAS-MEI);
+ *   3) Simples Nacional Tradicional (me_epp + regApTribSN = '1', ISS no DAS) SEM ISS retido.
+ * - PREENCHIDO (true):
+ *   1) Operação tributável com ISS Retido (issRetained = true);
+ *   2) Simples Nacional com ISS por fora do DAS (regApTribSN = '2' ou '3', ex.: sublimite excedido);
+ *   3) Regime Normal (nao_optante — Lucro Presumido / Lucro Real).
+ */
+export const shouldComputeIssBase = (params: {
+  issOperationNature: NfseOperationNature;
+  issRetained: boolean;
+  simplesOptant?: 'nao_optante' | 'mei' | 'me_epp' | string | null;
+  simplesApurationRegime?: '1' | '2' | '3' | string | null;
+}): boolean => {
+  if (params.issOperationNature !== 'tributavel') return false;
+  const opt = params.simplesOptant || 'nao_optante';
+  if (opt === 'mei') return false;
+  if (opt === 'me_epp') {
+    if (params.issRetained) return true;
+    return params.simplesApurationRegime === '2' || params.simplesApurationRegime === '3';
+  }
+  return true;
+};
 
 /**
  * Define se o IBS e a CBS somam "por fora" no Valor Líquido Total da NFS-e (LC 214/2025 + NT 009):
@@ -125,7 +172,7 @@ export const formatCurrencyBRL = (value: number): string =>
  * Exemplo: NFSe_1_CELSO_ALVES_DE_ANDRADE_JUNIOR.pdf
  */
 export const buildNfseDownloadFileName = (params: {
-  prefix?: 'NFSe' | 'DPS';
+  prefix?: 'NFSe' | 'DPS' | 'RASCUNHO_NFSe';
   invoiceNumber?: string | number | null;
   recipientName?: string | null;
   extension: 'pdf' | 'xml';
@@ -159,15 +206,24 @@ export const calculateNfseTaxes = (input: NfseTaxCalculationInput): NfseTaxCalcu
     ? round2(netAfterDiscount * (Math.min(100, rawDeduction) / 100))
     : round2(Math.min(netAfterDiscount, rawDeduction));
 
+  const issBaseApplicable = shouldComputeIssBase({
+    issOperationNature: input.issOperationNature,
+    issRetained: input.issRetained,
+    simplesOptant: input.simplesOptant,
+    simplesApurationRegime: input.simplesApurationRegime,
+  });
+
   const issBaseFactor = Math.max(0, Math.min(100, Number(input.issBasePercent) || 0)) / 100;
-  const computedIssBase = round2(Math.max(0, (netAfterDiscount - deductionsAmount) * issBaseFactor));
-  const issBase =
-    input.issBaseOverride !== null && input.issBaseOverride !== undefined
+  const computedIssBase = issBaseApplicable
+    ? round2(Math.max(0, (netAfterDiscount - deductionsAmount) * issBaseFactor))
+    : 0;
+  const issBase = !issBaseApplicable
+    ? 0
+    : input.issBaseOverride !== null && input.issBaseOverride !== undefined
       ? round2(Math.max(0, Number(input.issBaseOverride) || 0))
       : computedIssBase;
 
-  const isTaxableIss = input.issOperationNature === 'tributavel';
-  const issAmount = isTaxableIss
+  const issAmount = issBaseApplicable
     ? round2(issBase * (Math.max(0, Number(input.issRate) || 0) / 100))
     : 0;
 
@@ -232,6 +288,14 @@ export const calculateNfseTaxes = (input: NfseTaxCalculationInput): NfseTaxCalcu
     csllAmount = 0;
   }
 
+  const pisCofinsOwnApplicable = shouldComputePisCofinsOwnApuration(input.pisCofinsCst);
+  const pisOwnAmount = pisCofinsOwnApplicable
+    ? round2(csrfBase * (Math.max(0, Number(input.pisRate) || 0) / 100))
+    : 0;
+  const cofinsOwnAmount = pisCofinsOwnApplicable
+    ? round2(csrfBase * (Math.max(0, Number(input.cofinsRate) || 0) / 100))
+    : 0;
+
   const totalFederalRetained = round2(irrfAmount + inssAmount + csrfAmount);
   const issDeducted = input.issRetained ? issAmount : 0;
   const federalDeducted = input.deductFederalFromNet ? totalFederalRetained : 0;
@@ -269,6 +333,7 @@ export const calculateNfseTaxes = (input: NfseTaxCalculationInput): NfseTaxCalcu
 
   return {
     deductionsAmount,
+    issBaseApplicable,
     issBase,
     issAmount,
     approxTaxAmount,
@@ -281,6 +346,9 @@ export const calculateNfseTaxes = (input: NfseTaxCalculationInput): NfseTaxCalcu
     pisAmount,
     cofinsAmount,
     csllAmount,
+    pisCofinsOwnApplicable,
+    pisOwnAmount,
+    cofinsOwnAmount,
     totalFederalRetained,
     ibsCbsDeductionAmount,
     ibsCbsBase,

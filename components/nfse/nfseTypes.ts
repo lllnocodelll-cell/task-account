@@ -139,6 +139,8 @@ export interface NfseServiceItem {
   cbs_reduction_percent: number;
   ibs_cbs_deduction_value: number;
   // Sub-aba: ISSQN (por código de serviço)
+  iss_supply_country_code?: string;
+  iss_result_country_code?: string;
   iss_supply_city: string;
   iss_supply_state: string;
   iss_supply_ibge: string;
@@ -215,6 +217,8 @@ export interface NfseRecipient {
   supply_type: string;
   ind_dest: string;
   ibs_cbs_dest?: NfsePartyInfo | null;
+  has_intermediary?: boolean;
+  intermediary_data?: NfsePartyInfo | null;
   default_amount: number | null;
   default_due_day: number | null;
   auto_send_email: boolean;
@@ -404,24 +408,49 @@ export const EXPORT_PARTY_LINK_OPTIONS: { value: string; label: string }[] = [
 ];
 
 export const EXPORT_MEC_COMEX_EMITTER_OPTIONS: { value: string; label: string }[] = [
-  { value: '00', label: 'Nenhum' },
-  { value: '01', label: 'ACC - Adiantamento sobre Contrato de Câmbio - Redução a Zero do IR e do IOF' },
-  { value: '02', label: 'ACE - Adiantamento sobre Cambiais Entregues - Redução a Zero do IR e do IOF' },
-  { value: '03', label: 'BNDES-Exim Pós-Embarque - Serviços' },
-  { value: '04', label: 'BNDES-Exim Pré-Embarque - Serviços' },
-  { value: '05', label: 'FGE - Fundo de Garantia à Exportação' },
-  { value: '06', label: 'PROEX - Equalização' },
-  { value: '07', label: 'PROEX - Financiamento' },
+  { value: '01', label: '01 - Nenhum' },
+  { value: '02', label: '02 - ACC - Adiantamento sobre Contrato de Câmbio - Redução a Zero do IR e do IOF' },
+  { value: '03', label: '03 - ACE - Adiantamento sobre Cambiais Entregues - Redução a Zero do IR e do IOF' },
+  { value: '04', label: '04 - BNDES-Exim Pós-Embarque - Serviços' },
+  { value: '05', label: '05 - BNDES-Exim Pré-Embarque - Serviços' },
+  { value: '06', label: '06 - FGE - Fundo de Garantia à Exportação' },
+  { value: '07', label: '07 - PROEX - Equalização' },
+  { value: '08', label: '08 - PROEX - Financiamento' },
 ];
 
 export const EXPORT_MEC_COMEX_RECIPIENT_OPTIONS: { value: string; label: string }[] = [
-  { value: '00', label: 'Nenhum' },
+  { value: '01', label: '01 - Nenhum' },
+  { value: '02', label: '02 - Adm. Pública e Repr. Internacional' },
+  { value: '03', label: '03 - Aluguéis e Arrend. Mercantil de máquinas, equip., embarc. e aeronaves' },
+  { value: '04', label: '04 - Arrendamento Mercantil de aeronave para transporte aéreo público' },
+  { value: '05', label: '05 - Comissão a agentes externos na exportação' },
+  { value: '06', label: '06 - Despesas de armazenagem, mov. e transporte de carga no exterior' },
+  { value: '07', label: '07 - Eventos FIFA (subsidiária)' },
+  { value: '08', label: '08 - Eventos FIFA' },
+  { value: '09', label: '09 - Fretes, arrendamentos de embarcações ou aeronaves e outros' },
+  { value: '10', label: '10 - Material Aeronáutico' },
+  { value: '11', label: '11 - Promoção de Bens no Exterior' },
+  { value: '12', label: '12 - Promoção de Dest. Turísticos Brasileiros' },
+  { value: '13', label: '13 - Promoção do Brasil no Exterior' },
+  { value: '14', label: '14 - Promoção Serviços no Exterior' },
+  { value: '15', label: '15 - RECINE' },
+  { value: '16', label: '16 - RECOPA' },
+  { value: '17', label: '17 - Registro e Manutenção de marcas, patentes e cultivares' },
+  { value: '18', label: '18 - REICOMP' },
+  { value: '19', label: '19 - REIDI' },
+  { value: '20', label: '20 - REPENEC' },
+  { value: '21', label: '21 - REPES' },
+  { value: '22', label: '22 - RETAERO' },
+  { value: '23', label: '23 - RETID' },
+  { value: '24', label: '24 - Royalties, Assistência Técnica, Científica e Assemelhados' },
+  { value: '25', label: '25 - Serviços de avaliação da conformidade vinculados aos Acordos da OMC' },
+  { value: '26', label: '26 - ZPE' },
 ];
 
 export const EXPORT_TEMP_GOODS_LINK_OPTIONS: { value: string; label: string }[] = [
-  { value: '0', label: 'Não' },
-  { value: '1', label: 'Vinculada - Declaração de Importação' },
-  { value: '2', label: 'Vinculada - Declaração de Exportação' },
+  { value: '1', label: '1 - Não' },
+  { value: '2', label: '2 - Vinculada - Declaração Única de Importação (DUIMP)' },
+  { value: '3', label: '3 - Vinculada - Declaração Única de Exportação (DUE)' },
 ];
 
 export const SIMPLES_APURATION_REGIME_OPTIONS: { value: '1' | '2' | '3'; label: string }[] = [

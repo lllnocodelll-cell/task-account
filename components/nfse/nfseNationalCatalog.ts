@@ -179,3 +179,38 @@ export function getCorrelatedIndOpForService(
   }
   return result;
 }
+
+/**
+ * CSTs IBS/CBS com ind_gIBSCBS = 0 na tabela oficial da Receita Federal / Sefin Nacional.
+ * Nessas operações sem tributação padrão de IBS/CBS, a tag <cIndOp> é PROIBIDA (Rejeição E0859).
+ */
+export const NFSE_CST_WITHOUT_INDOP: ReadonlySet<string> = new Set([
+  '400', // Isenção
+  '410', // Imunidade e não incidência (ex.: 410001, 410004 Exportação)
+  '800', // Transferência de crédito
+  '810', // Ajuste de IBS na ZFM
+  '820', // Tributação em declaração de regime específico
+]);
+
+/**
+ * Retorna true quando o CST (ou cClassTrib) informado proíbe o preenchimento de cIndOp (Rejeição E0859).
+ */
+export function isIndOpDisallowedForCst(cstOrClassTrib: string | null | undefined): boolean {
+  const digits = String(cstOrClassTrib || '').replace(/\D/g, '');
+  if (digits.length < 3) return false;
+  return NFSE_CST_WITHOUT_INDOP.has(digits.slice(0, 3));
+}
+
+/**
+ * Sugere o código cIndOp principal correlacionado no Anexo VIII para o serviço/NBS.
+ * Retorna string vazia quando o CST/cClassTrib proíbe cIndOp (ind_gIBSCBS = 0).
+ */
+export function getSuggestedIndOpForService(
+  cTribNac: string | null | undefined,
+  nbsCode?: string | null,
+  cstOrClassTrib?: string | null
+): string {
+  if (isIndOpDisallowedForCst(cstOrClassTrib)) return '';
+  const correlated = getCorrelatedIndOpForService(cTribNac, nbsCode);
+  return correlated.length > 0 ? correlated[0].code : '';
+}

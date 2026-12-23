@@ -203,8 +203,14 @@ export const NFSE_COUNTRY_SELECT_OPTIONS = NFSE_COUNTRY_OPTIONS.map((c) => ({
   label: `${c.name} (${c.code})`,
 }));
 
+export const NFSE_SUPPLY_COUNTRY_SELECT_OPTIONS = [
+  { value: 'BR', label: 'Brasil (BR)' },
+  ...NFSE_COUNTRY_SELECT_OPTIONS,
+];
+
 export function findCountryByCode(code: string): CountryOption | null {
   const normalized = (code || '').trim().toUpperCase();
   if (!normalized) return null;
+  if (normalized === 'BR') return { code: 'BR', name: 'Brasil' };
   return NFSE_COUNTRY_OPTIONS.find((c) => c.code === normalized) || null;
 }

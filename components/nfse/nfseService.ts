@@ -152,6 +152,8 @@ export async function fetchNfsePatterns(orgId: string): Promise<NfsePattern[]> {
       cbs_rate: Number(s.cbs_rate) || 0,
       cbs_reduction_percent: Number(s.cbs_reduction_percent) || 0,
       ibs_cbs_deduction_value: Number(s.ibs_cbs_deduction_value) || 0,
+      iss_supply_country_code: s.iss_supply_country_code || 'BR',
+      iss_result_country_code: s.iss_result_country_code || '',
       iss_supply_city: s.iss_supply_city || '',
       iss_supply_state: s.iss_supply_state || '',
       iss_supply_ibge: s.iss_supply_ibge || '',
@@ -192,9 +194,18 @@ export async function fetchNfsePatterns(orgId: string): Promise<NfsePattern[]> {
         s.export_foreign_amount !== null && s.export_foreign_amount !== undefined
           ? Number(s.export_foreign_amount)
           : null,
-      export_mec_comex_emitter: s.export_mec_comex_emitter || '00',
-      export_mec_comex_recipient: s.export_mec_comex_recipient || '00',
-      export_temp_goods_link: s.export_temp_goods_link || '0',
+      export_mec_comex_emitter:
+        !s.export_mec_comex_emitter || s.export_mec_comex_emitter === '00' || s.export_mec_comex_emitter === '0'
+          ? '01'
+          : s.export_mec_comex_emitter,
+      export_mec_comex_recipient:
+        !s.export_mec_comex_recipient || s.export_mec_comex_recipient === '00' || s.export_mec_comex_recipient === '0'
+          ? '01'
+          : s.export_mec_comex_recipient,
+      export_temp_goods_link:
+        !s.export_temp_goods_link || s.export_temp_goods_link === '0'
+          ? '1'
+          : s.export_temp_goods_link,
       export_mdic_share: Boolean(s.export_mdic_share),
       is_default: Boolean(s.is_default),
       sort_order: Number(s.sort_order) || 0,
@@ -234,6 +245,8 @@ export async function fetchNfsePatterns(orgId: string): Promise<NfsePattern[]> {
       supply_type: r.supply_type || 'prestacao_servico',
       ind_dest: r.ind_dest || '0',
       ibs_cbs_dest: normalizeNfsePartyInfo(r.ibs_cbs_dest),
+      has_intermediary: Boolean(r.has_intermediary),
+      intermediary_data: normalizeNfsePartyInfo(r.intermediary_data),
       default_amount: r.default_amount !== null && r.default_amount !== undefined ? Number(r.default_amount) : null,
       default_due_day: r.default_due_day !== null && r.default_due_day !== undefined ? Number(r.default_due_day) : null,
       auto_send_email: Boolean(r.auto_send_email),
@@ -383,6 +396,13 @@ export async function saveNfsePattern(params: {
     cbs_rate: Number(svc.cbs_rate) || 0,
     cbs_reduction_percent: Number(svc.cbs_reduction_percent) || 0,
     ibs_cbs_deduction_value: Number(svc.ibs_cbs_deduction_value) || 0,
+    iss_supply_country_code: (svc.iss_supply_country_code || 'BR').trim().toUpperCase().slice(0, 2) || 'BR',
+    iss_result_country_code:
+      svc.iss_operation_nature === 'exportacao' &&
+      ((svc.iss_supply_country_code || 'BR').trim().toUpperCase() === 'BR') &&
+      svc.iss_result_country_code
+        ? svc.iss_result_country_code.trim().toUpperCase().slice(0, 2)
+        : null,
     iss_supply_city: svc.iss_supply_city.trim() || null,
     iss_supply_state: svc.iss_supply_state.trim().toUpperCase() || null,
     iss_supply_ibge: svc.iss_supply_ibge.trim() || null,
@@ -423,9 +443,18 @@ export async function saveNfsePattern(params: {
       svc.export_foreign_amount !== null && svc.export_foreign_amount !== undefined
         ? Number(svc.export_foreign_amount)
         : null,
-    export_mec_comex_emitter: svc.export_mec_comex_emitter || '00',
-    export_mec_comex_recipient: svc.export_mec_comex_recipient || '00',
-    export_temp_goods_link: svc.export_temp_goods_link || '0',
+    export_mec_comex_emitter:
+      !svc.export_mec_comex_emitter || svc.export_mec_comex_emitter === '00' || svc.export_mec_comex_emitter === '0'
+        ? '01'
+        : svc.export_mec_comex_emitter,
+    export_mec_comex_recipient:
+      !svc.export_mec_comex_recipient || svc.export_mec_comex_recipient === '00' || svc.export_mec_comex_recipient === '0'
+        ? '01'
+        : svc.export_mec_comex_recipient,
+    export_temp_goods_link:
+      !svc.export_temp_goods_link || svc.export_temp_goods_link === '0'
+        ? '1'
+        : svc.export_temp_goods_link,
     export_mdic_share: Boolean(svc.export_mdic_share),
     is_default: idx === 0 ? true : Boolean(svc.is_default),
     sort_order: idx,
@@ -493,6 +522,8 @@ export async function saveNfsePattern(params: {
     supply_type: rec.supply_type || 'prestacao_servico',
     ind_dest: rec.ind_dest || '0',
     ibs_cbs_dest: rec.ind_dest === '1' && rec.ibs_cbs_dest ? rec.ibs_cbs_dest : null,
+    has_intermediary: Boolean(rec.has_intermediary),
+    intermediary_data: rec.has_intermediary && rec.intermediary_data ? rec.intermediary_data : null,
     default_amount: rec.default_amount !== null && rec.default_amount !== undefined ? Number(rec.default_amount) : null,
     default_due_day: rec.default_due_day ? Number(rec.default_due_day) : null,
     auto_send_email: Boolean(rec.auto_send_email),
@@ -777,7 +808,7 @@ export async function deleteNfseInvoiceDraft(params: {
     .delete()
     .eq('id', params.invoiceId)
     .eq('org_id', params.orgId)
-    .eq('status', 'rascunho');
+    .in('status', ['rascunho', 'rejeitada']);
 
   if (error) throw error;
 }
@@ -1044,6 +1075,55 @@ export async function fetchDanfseFromSefin(params: {
   }
 
   return data as { ok: boolean; danfse_pdf_path?: string | null; error?: string };
+}
+
+export interface NfseMunicipalParamItem {
+  code: string;
+  description: string;
+  rate?: number | null;
+}
+
+export interface NfseMunicipalParamsResult {
+  ok: boolean;
+  error?: string;
+  environment?: 'homologacao' | 'producao';
+  ibge_code?: string;
+  national_code?: string;
+  convenio?: {
+    aderenteAmbienteNacional?: number;
+    aderenteEmissorNacional?: number;
+    permiteAproveitametoDeCreditos?: boolean;
+  } | null;
+  items?: NfseMunicipalParamItem[];
+}
+
+export async function queryMunicipalServiceParams(params: {
+  orgId: string;
+  patternId?: string | null;
+  ibgeCode: string;
+  nationalCode: string;
+  environment?: 'homologacao' | 'producao';
+}): Promise<NfseMunicipalParamsResult> {
+  const { data, error } = await supabase.functions.invoke('nfse-sefin', {
+    body: {
+      action: 'municipal_params',
+      org_id: params.orgId,
+      pattern_id: params.patternId || null,
+      ibge_code: params.ibgeCode,
+      national_code: params.nationalCode,
+      environment: params.environment || 'producao',
+    },
+  });
+
+  if (error) {
+    const detailedMessage = await extractFunctionInvokeError(
+      error,
+      'Falha ao consultar Parâmetros Municipais no ADN da Sefin Nacional.'
+    );
+    throw new Error(detailedMessage);
+  }
+
+  return data as NfseMunicipalParamsResult;
 }
 
 export async function getNfseFileSignedUrl(storagePath: string): Promise<string> {

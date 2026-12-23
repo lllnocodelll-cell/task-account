@@ -8,6 +8,7 @@ import {
   getCorrelatedCClassTribForService,
   getCorrelatedIndOpForService,
   getCorrelatedNbsForService,
+  isIndOpDisallowedForCst,
   NFSE_ALL_NBS_CODES,
   NFSE_CATALOG_METADATA,
   NFSE_CCLASSTRIB_CODES,
@@ -1118,6 +1119,8 @@ interface NfseIndOpPickerProps {
   label?: string;
   cTribNac?: string;
   nbsCode?: string;
+  /** CST ou cClassTrib IBS/CBS ativo: quando pertence a 400/410/800/810/820 (ind_gIBSCBS = 0), o cIndOp é proibido (E0859). */
+  cstCode?: string;
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
@@ -1127,6 +1130,7 @@ export const NfseIndOpPicker: React.FC<NfseIndOpPickerProps> = ({
   label = 'Indicador Oper. (cIndOp)',
   cTribNac,
   nbsCode,
+  cstCode,
   value,
   onChange,
   placeholder = 'Ex.: 100301',
@@ -1137,6 +1141,13 @@ export const NfseIndOpPicker: React.FC<NfseIndOpPickerProps> = ({
   const popoverRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const coords = usePopoverPosition(isOpen, triggerRef, 480);
+
+  const indOpDisallowed = useMemo(() => isIndOpDisallowedForCst(cstCode), [cstCode]);
+  const cstDigits = useMemo(() => String(cstCode || '').replace(/\D/g, '').slice(0, 3), [cstCode]);
+
+  useEffect(() => {
+    if (indOpDisallowed && isOpen) setIsOpen(false);
+  }, [indOpDisallowed, isOpen]);
 
   const correlatedList = useMemo(
     () => getCorrelatedIndOpForService(cTribNac, nbsCode),
@@ -1245,57 +1256,91 @@ export const NfseIndOpPicker: React.FC<NfseIndOpPickerProps> = ({
         <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 truncate">
           {label}
         </label>
-        {correlatedList.length > 0 && (
+        {indOpDisallowed ? (
+          <Tooltip
+            content={`CST ${cstDigits} sem tributação padrão de IBS/CBS (ind_gIBSCBS = 0): a Sefin Nacional proíbe informar cIndOp (Rejeição E0859). O campo fica dispensado e é omitido automaticamente no XML.`}
+            position="top"
+          >
+            <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-amber-600 dark:text-amber-400 cursor-help shrink-0">
+              Dispensado (E0859)
+            </span>
+          </Tooltip>
+        ) : !value && correlatedList.length > 0 ? (
+          <Tooltip
+            content={`Aplicar sugestão oficial do Anexo VIII: ${correlatedList[0].code} — ${correlatedList[0].operationType}`}
+            position="top"
+          >
+            <button
+              type="button"
+              onClick={() => onChange(correlatedList[0].code)}
+              className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer shrink-0"
+            >
+              <Sparkles size={10} />
+              Sugerir {correlatedList[0].code}
+            </button>
+          </Tooltip>
+        ) : correlatedList.length > 0 ? (
           <Tooltip content="cIndOp correlacionado no Anexo VIII para este serviço" position="top">
             <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 cursor-help shrink-0">
               <Sparkles size={10} />
               Anexo VIII
             </span>
           </Tooltip>
-        )}
+        ) : null}
       </div>
 
       <div className="relative flex items-center">
         <input
           type="text"
-          value={value}
+          value={indOpDisallowed ? '' : value}
+          disabled={indOpDisallowed}
           onChange={(e) => onChange(e.target.value)}
-          placeholder={placeholder}
-          className="w-full h-10 pl-3 pr-14 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm font-mono text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-all glass-chat-field"
+          placeholder={indOpDisallowed ? 'Não aplicável (omitido no XML)' : placeholder}
+          className={`w-full h-10 pl-3 pr-14 rounded-xl border text-sm font-mono transition-all ${
+            indOpDisallowed
+              ? 'bg-slate-100/80 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700/70 text-slate-400 dark:text-slate-500 placeholder:text-slate-400 dark:placeholder:text-slate-500 placeholder:font-sans placeholder:text-xs cursor-not-allowed'
+              : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 glass-chat-field'
+          }`}
         />
-        <div className="absolute right-1.5 flex items-center gap-0.5">
-          {value && (
-            <Tooltip content="Limpar cIndOp" position="top">
+        {!indOpDisallowed && (
+          <div className="absolute right-1.5 flex items-center gap-0.5">
+            {value && (
+              <Tooltip content="Limpar cIndOp" position="top">
+                <button
+                  type="button"
+                  onClick={() => onChange('')}
+                  className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                >
+                  <X size={13} />
+                </button>
+              </Tooltip>
+            )}
+            <Tooltip content="Selecionar cIndOp (Anexo VII NT 009)" position="top">
               <button
                 type="button"
-                onClick={() => onChange('')}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                onClick={() => setIsOpen((prev) => !prev)}
+                className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               >
-                <X size={13} />
+                <ChevronDown size={14} />
               </button>
             </Tooltip>
-          )}
-          <Tooltip content="Selecionar cIndOp (Anexo VII NT 009)" position="top">
-            <button
-              type="button"
-              onClick={() => setIsOpen((prev) => !prev)}
-              className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-            >
-              <ChevronDown size={14} />
-            </button>
-          </Tooltip>
-        </div>
+          </div>
+        )}
       </div>
 
-      {selectedEntry && (
+      {indOpDisallowed ? (
+        <p className="mt-1 text-[10px] text-amber-600/90 dark:text-amber-400/90 truncate">
+          Omitido no XML para CST {cstDigits} (sem incidência IBS/CBS).
+        </p>
+      ) : selectedEntry ? (
         <p className="mt-1 text-[10px] text-slate-500 dark:text-slate-400 truncate">
           {selectedEntry.incidenceLocation && selectedEntry.incidenceLocation !== '-'
             ? `${selectedEntry.incidenceLocation} — ${selectedEntry.operationType}`
             : selectedEntry.operationType}
         </p>
-      )}
+      ) : null}
 
-      {isOpen &&
+      {isOpen && !indOpDisallowed &&
         createPortal(
           <div
             ref={popoverRef}

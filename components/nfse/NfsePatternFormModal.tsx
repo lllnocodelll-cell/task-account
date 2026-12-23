@@ -40,6 +40,7 @@ import { useToast } from '../../contexts/ToastContext';
 import { NfseNumericInput } from './NfseNumericInput';
 import { NfseDescriptionTagEditor, NfseTagValues } from './NfseDescriptionTagEditor';
 import { NfseMunicipalityPicker } from './NfseMunicipalityPicker';
+import { NfseIssLocationsBar } from './NfseIssLocationsBar';
 import { NfsePartyFields } from './NfsePartyFields';
 import { findCountryByCode, NFSE_COUNTRY_SELECT_OPTIONS } from './nfseCountries';
 import { findIbgeMunicipalityByNameAndState, loadIbgeMunicipalities } from './nfseMunicipalities';
@@ -52,6 +53,8 @@ import {
 } from './NfseCatalogPickers';
 import {
   getCorrelatedNbsForService,
+  getSuggestedIndOpForService,
+  isIndOpDisallowedForCst,
   NfseCClassTribItem,
   NfseNationalServiceItem,
   NfseNbsCorrelationItem,
@@ -88,7 +91,13 @@ import {
   formatCurrencyBRL,
   normalizeDocumentDigits,
 } from './nfseCalculations';
-import { generateUuid, lookupAddressByCep, saveNfsePattern } from './nfseService';
+import {
+  generateUuid,
+  lookupAddressByCep,
+  NfseMunicipalParamsResult,
+  queryMunicipalServiceParams,
+  saveNfsePattern,
+} from './nfseService';
 
 type PatternFormTab = 'prestador' | 'servico' | 'tomador' | 'credenciais';
 type ServiceDetailSubTab = 'geral' | 'issqn' | 'retencao' | 'ibs_cbs' | 'exportacao';
@@ -128,6 +137,8 @@ const createEmptyService = (
   cbs_rate: 0,
   cbs_reduction_percent: 0,
   ibs_cbs_deduction_value: 0,
+  iss_supply_country_code: 'BR',
+  iss_result_country_code: '',
   iss_supply_city: emitterLocation?.city || '',
   iss_supply_state: emitterLocation?.state || '',
   iss_supply_ibge: emitterLocation?.ibge || '',
@@ -165,9 +176,9 @@ const createEmptyService = (
   export_party_link: '',
   export_currency_code: '',
   export_foreign_amount: null,
-  export_mec_comex_emitter: '00',
-  export_mec_comex_recipient: '00',
-  export_temp_goods_link: '0',
+  export_mec_comex_emitter: '01',
+  export_mec_comex_recipient: '01',
+  export_temp_goods_link: '1',
   export_mdic_share: false,
   is_default: index === 0,
   sort_order: index,
@@ -201,6 +212,8 @@ const createEmptyRecipient = (defaultServiceId: string | null): NfseRecipient =>
   supply_type: 'prestacao_servico',
   ind_dest: '0',
   ibs_cbs_dest: null,
+  has_intermediary: false,
+  intermediary_data: null,
   default_amount: null,
   default_due_day: null,
   auto_send_email: false,
@@ -294,6 +307,27 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
     };
   });
 
+  const [isLoadingMunicipalParams, setIsLoadingMunicipalParams] = useState(false);
+  const [municipalParamsResult, setMunicipalParamsResult] = useState<NfseMunicipalParamsResult | null>(null);
+
+  const buscadorNcmCtribMunUrl = useMemo(() => {
+    const base = 'https://buscadorncm.com.br/nfse/ctribmun';
+    const activeSvc = form.services[selectedServiceIndex] || form.services[0];
+    const ibge = (activeSvc?.iss_incidence_ibge || form.emitter_ibge_code || '')
+      .replace(/\D/g, '')
+      .slice(0, 7);
+    const cTribNacDigits = (activeSvc?.national_code || '').replace(/\D/g, '').slice(0, 6);
+    const formattedSvc =
+      cTribNacDigits.length === 6
+        ? `${cTribNacDigits.slice(0, 2)}.${cTribNacDigits.slice(2, 4)}.${cTribNacDigits.slice(4, 6)}`
+        : (activeSvc?.national_code || '').trim();
+    const params = new URLSearchParams();
+    if (ibge.length === 7) params.set('cidade', ibge);
+    if (formattedSvc) params.set('q', formattedSvc);
+    const qs = params.toString();
+    return qs ? `${base}?${qs}` : base;
+  }, [form.services, selectedServiceIndex, form.emitter_ibge_code]);
+
   useEffect(() => {
     if (!isOpen) return;
     setActiveTab('prestador');
@@ -302,6 +336,7 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
     setSelectedServiceIndex(0);
     setSelectedRecipientIndex(0);
     setIsEditingIssLocations(false);
+    setMunicipalParamsResult(null);
     setCertFile(null);
     setCertPassword('');
     setPortalPassword('');
@@ -496,6 +531,9 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
       };
     }
 
+    const supplyCountry = (currentService.iss_supply_country_code || 'BR').trim().toUpperCase();
+    const isForeignSupply = supplyCountry !== 'BR';
+
     const supplyCity = (currentService.iss_supply_city || '').trim();
     const supplyState = (currentService.iss_supply_state || '').trim().toUpperCase();
     const supplyIbge = (currentService.iss_supply_ibge || '').replace(/\D/g, '');
@@ -505,18 +543,19 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
     const incidenceIbge = (currentService.iss_incidence_ibge || '').replace(/\D/g, '');
 
     const isSameLocation =
+      !isForeignSupply &&
       issIncidenceSameAsSupply &&
       supplyCity.toLowerCase() === incidenceCity.toLowerCase() &&
       supplyState === incidenceState &&
       supplyIbge === incidenceIbge;
 
-    const supplyCityMissing = !supplyCity;
-    const supplyStateMissing = supplyState.length !== 2;
-    const supplyIbgeInvalid = supplyIbge.length !== 7;
+    const supplyCityMissing = !isForeignSupply && !supplyCity;
+    const supplyStateMissing = !isForeignSupply && supplyState.length !== 2;
+    const supplyIbgeInvalid = !isForeignSupply && supplyIbge.length !== 7;
 
-    const incidenceCityMissing = !isSameLocation && !incidenceCity;
-    const incidenceStateMissing = !isSameLocation && incidenceState.length !== 2;
-    const incidenceIbgeInvalid = !isSameLocation && incidenceIbge.length !== 7;
+    const incidenceCityMissing = !isForeignSupply && !isSameLocation && !incidenceCity;
+    const incidenceStateMissing = !isForeignSupply && !isSameLocation && incidenceState.length !== 2;
+    const incidenceIbgeInvalid = !isForeignSupply && !isSameLocation && incidenceIbge.length !== 7;
 
     const missingItems: string[] = [];
     if (supplyCityMissing) missingItems.push('Município do Fornecimento');
@@ -829,8 +868,10 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
       csrfRate: 0,
       pisCofinsCsllType: '0',
       deductFederalFromNet: false,
+      simplesOptant: form.simples_optant,
+      simplesApurationRegime: form.simples_apuration_regime,
     });
-  }, [issSimBaseValue, currentService]);
+  }, [issSimBaseValue, currentService, form.simples_optant, form.simples_apuration_regime]);
 
   const federalPreview = useMemo(() => {
     if (!currentService) {
@@ -985,7 +1026,8 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
       (currentRecipient.is_governmental ? 1 : 0) +
       (currentRecipient.is_service_export ? 1 : 0) +
       (currentRecipient.is_use_consumption ? 1 : 0) +
-      (currentRecipient.ind_dest && currentRecipient.ind_dest !== '0' ? 1 : 0);
+      (currentRecipient.ind_dest && currentRecipient.ind_dest !== '0' ? 1 : 0) +
+      (currentRecipient.has_intermediary ? 1 : 0);
 
     return {
       missingGeral,
@@ -1357,68 +1399,6 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
               </div>
             </div>
 
-            {/* Intermediário do Serviço Fixo (Opcional — <interm>) */}
-            <div className="rounded-xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 glass-card-inset overflow-hidden">
-              <div className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="p-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 shrink-0">
-                    <Users size={14} />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
-                        Intermediário do Serviço (Opcional)
-                      </span>
-                      {form.has_intermediary && form.intermediary_data?.legal_name && (
-                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-500/30 truncate max-w-[220px]">
-                          {form.intermediary_data.legal_name}
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Pré-configure um intermediário fixo caso este cliente emita notas recorrentes intermediadas por terceiro/plataforma.
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                  <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                    {form.has_intermediary ? 'Ativado' : 'Não possui'}
-                  </span>
-                  <Toggle
-                    checked={Boolean(form.has_intermediary)}
-                    onChange={(checked) =>
-                      setForm((p) => ({
-                        ...p,
-                        has_intermediary: checked,
-                        intermediary_data: checked ? p.intermediary_data || createEmptyNfsePartyInfo() : p.intermediary_data,
-                      }))
-                    }
-                  />
-                </div>
-              </div>
-
-              <div
-                aria-hidden={!form.has_intermediary}
-                className={`grid transition-[grid-template-rows,opacity] duration-300 ease-in-out ${
-                  form.has_intermediary
-                    ? 'grid-rows-[1fr] opacity-100'
-                    : 'grid-rows-[0fr] opacity-0 pointer-events-none'
-                }`}
-              >
-                <div className="overflow-hidden">
-                  <div className="p-4 border-t border-slate-200/80 dark:border-slate-700/70">
-                    <NfsePartyFields
-                      entityLabel="Intermediário do Serviço"
-                      value={form.intermediary_data || createEmptyNfsePartyInfo()}
-                      onChange={(nextInterm) =>
-                        setForm((p) => ({ ...p, intermediary_data: nextInterm }))
-                      }
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-
             {/* Provedor de Transmissão + Quantidade Mensal Contratada */}
             <div className="p-3.5 rounded-xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3">
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-end">
@@ -1662,13 +1642,99 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
 
                   {/* #2 Código Municipal, Código NBS (Correlação Anexo VIII / NBS 2.0) e Valor Programado */}
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
-                    <Input
-                      label="Código Municipal (cTribMun)"
-                      value={currentService.municipal_code}
-                      onChange={(e) => updateCurrentService({ municipal_code: e.target.value })}
-                      placeholder="Opcional"
-                      className="glass-chat-field"
-                    />
+                    <div className="w-full space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 truncate">
+                          Código Municipal (cTribMun)
+                        </label>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <Tooltip
+                            content="Consultar descrição dos códigos municipais (cTribMun) no Buscador NCM"
+                            position="top"
+                          >
+                            <a
+                              href={buscadorNcmCtribMunUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center justify-center p-0.5 rounded text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
+                              aria-label="Consultar descrição do cTribMun"
+                            >
+                              <ExternalLink size={11} />
+                            </a>
+                          </Tooltip>
+                          <Tooltip
+                            content="Consultar parâmetros municipais (cTribMun / alíquotas) na API oficial do ADN da Receita Federal pelo IBGE do prestador e Código Nacional."
+                            position="top"
+                          >
+                            <button
+                              type="button"
+                              disabled={isLoadingMunicipalParams}
+                              onClick={async () => {
+                                const ibge = (
+                                  currentService.iss_incidence_ibge ||
+                                  form.emitter_ibge_code ||
+                                  ''
+                                ).replace(/\D/g, '');
+                                const cTribNac = (currentService.national_code || '').replace(/\D/g, '');
+                                if (ibge.length !== 7) {
+                                  addToast(
+                                    'warning',
+                                    'IBGE obrigatório',
+                                    'Preencha o Código IBGE do Prestador (7 dígitos) antes de consultar o ADN.'
+                                  );
+                                  return;
+                                }
+                                setIsLoadingMunicipalParams(true);
+                                setMunicipalParamsResult(null);
+                                try {
+                                  const res = await queryMunicipalServiceParams({
+                                    orgId,
+                                    patternId: editingPattern?.id || null,
+                                    ibgeCode: ibge,
+                                    nationalCode: cTribNac,
+                                    environment: 'producao',
+                                  });
+                                  setMunicipalParamsResult(res);
+                                  if (!res.ok) {
+                                    addToast('error', 'Falha na consulta ADN', res.error || 'Não foi possível consultar.');
+                                  } else if (res.items && res.items.length > 0) {
+                                    addToast(
+                                      'success',
+                                      `${res.items.length} código(s) municipal(is) encontrado(s)`,
+                                      'Selecione na lista abaixo ou digite manualmente.'
+                                    );
+                                  } else {
+                                    addToast(
+                                      'info',
+                                      'Sem desdobramentos cadastrados no ADN',
+                                      'Este município não possui códigos municipais parametrizados para este serviço — deixe o campo em branco.'
+                                    );
+                                  }
+                                } catch (err: any) {
+                                  addToast('error', 'Erro ao consultar ADN', err?.message || 'Falha na requisição.');
+                                } finally {
+                                  setIsLoadingMunicipalParams(false);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 disabled:opacity-50 cursor-pointer shrink-0"
+                            >
+                              {isLoadingMunicipalParams ? (
+                                <Loader2 size={11} className="animate-spin" />
+                              ) : (
+                                <Search size={11} />
+                              )}
+                              {isLoadingMunicipalParams ? 'Consultando...' : 'Consultar ADN'}
+                            </button>
+                          </Tooltip>
+                        </div>
+                      </div>
+                      <Input
+                        value={currentService.municipal_code}
+                        onChange={(e) => updateCurrentService({ municipal_code: e.target.value })}
+                        placeholder="Opcional (ex.: 001)"
+                        className="glass-chat-field"
+                      />
+                    </div>
                     <NfseNbsCorrelationPicker
                       label="Código NBS"
                       cTribNac={currentService.national_code}
@@ -1712,6 +1778,104 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                     />
                   </div>
 
+                  {/* Painel de resultado da consulta de Parâmetros Municipais (ADN / Sefin) */}
+                  {municipalParamsResult && (
+                    <div className="p-3 rounded-xl border border-indigo-200/80 dark:border-indigo-500/30 bg-indigo-50/40 dark:bg-indigo-500/10 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-indigo-800 dark:text-indigo-300">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Landmark size={13} className="shrink-0" />
+                            Parâmetros Municipais ADN (IBGE {municipalParamsResult.ibge_code}
+                            {municipalParamsResult.national_code ? ` • ${municipalParamsResult.national_code}` : ''})
+                          </span>
+                          {municipalParamsResult.convenio?.aderenteAmbienteNacional === 1 && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300">
+                              <CheckCircle2 size={10} />
+                              Aderente ao ADN
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setMunicipalParamsResult(null)}
+                          className="text-[10px] font-semibold text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 cursor-pointer"
+                        >
+                          Fechar
+                        </button>
+                      </div>
+
+                      {municipalParamsResult.items && municipalParamsResult.items.length > 0 ? (
+                        <>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-44 overflow-y-auto pr-1">
+                            {municipalParamsResult.items.map((item, idx) => {
+                              const isSelected = currentService.municipal_code.trim() === item.code;
+                              return (
+                                <button
+                                  key={item.code || `default-${idx}`}
+                                  type="button"
+                                  onClick={() => {
+                                    updateCurrentService({
+                                      municipal_code: item.code,
+                                      ...(item.rate !== null && item.rate !== undefined
+                                        ? { iss_rate: item.rate }
+                                        : {}),
+                                    });
+                                    addToast(
+                                      'success',
+                                      item.code
+                                        ? `Código municipal ${item.code} selecionado`
+                                        : 'Padrão sem cTribMun aplicado',
+                                      item.rate !== null && item.rate !== undefined
+                                        ? `Alíquota ISSQN atualizada para ${item.rate}%.`
+                                        : item.description
+                                    );
+                                  }}
+                                  className={`text-left px-2.5 py-2 rounded-lg border transition-colors cursor-pointer flex items-start gap-2 ${
+                                    isSelected
+                                      ? 'bg-indigo-100/80 dark:bg-indigo-500/20 border-indigo-400 dark:border-indigo-400'
+                                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                  }`}
+                                >
+                                  <span className="shrink-0 px-1.5 py-0.5 rounded font-mono text-[11px] font-bold bg-indigo-100 dark:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300">
+                                    {item.code || 'Padrão'}
+                                  </span>
+                                  <div className="min-w-0 flex-1">
+                                    <p className="text-[11px] font-medium text-slate-800 dark:text-slate-100 leading-snug">
+                                      {item.description}
+                                    </p>
+                                    {item.rate !== null && item.rate !== undefined && (
+                                      <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">
+                                        Alíquota ISS: {item.rate}%
+                                      </span>
+                                    )}
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                            <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                              Códigos e alíquotas consultados em tempo real no ADN (produção). Ao selecionar, o código municipal e a alíquota de ISSQN são preenchidos automaticamente.
+                            </p>
+                            <a
+                              href={buscadorNcmCtribMunUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline shrink-0"
+                            >
+                              Consultar descrições (Buscador NCM)
+                              <ExternalLink size={10} />
+                            </a>
+                          </div>
+                        </>
+                      ) : (
+                        <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                          Nenhum desdobramento municipal (<code className="font-mono text-[10px]">cTribMun</code>) parametrizado no ADN para este serviço. Deixe o campo em branco para evitar rejeição <code className="font-mono text-[10px]">E0314</code>.
+                        </p>
+                      )}
+                    </div>
+                  )}
+
                   {/* #2.1 Finalidade da NFS-e (NT 009 - finNFSe) */}
                   <Select
                     label="Finalidade da NFS-e (finNFSe)"
@@ -1743,338 +1907,52 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
               {/* SUB-ABA 2.2: ISSQN DO SERVIÇO */}
               {activeServiceSubTab === 'issqn' && (
                 <div className="space-y-4">
-                  {/* Faixa Resumo Minimalista de Locais (Fornecimento & Incidência ISSQN) com Edição Sob Demanda */}
-                  <div
-                    className={`rounded-xl border transition-colors overflow-hidden ${
-                      issLocationStatus.hasMissing
-                        ? 'bg-amber-50/55 dark:bg-amber-500/10 border-amber-300/80 dark:border-amber-500/35'
-                        : 'bg-slate-50/85 dark:bg-slate-800/45 border-slate-200 dark:border-slate-800 glass-card-inset'
-                    }`}
-                  >
-                    {/* Linha Resumo Compacta */}
-                    <div className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                      <div className="flex items-start sm:items-center gap-2.5 min-w-0 flex-1">
-                        <div
-                          className={`p-1.5 rounded-lg shrink-0 mt-0.5 sm:mt-0 ${
-                            issLocationStatus.hasMissing
-                              ? 'bg-amber-100 dark:bg-amber-500/20 text-amber-600 dark:text-amber-400'
-                              : 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400'
-                          }`}
-                        >
-                          <MapPin size={14} />
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0 text-xs">
-                          {/* Resumo: Local do Fornecimento */}
-                          <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-400">
-                              Fornecimento
-                            </span>
-                            {issLocationStatus.supplyCity || issLocationStatus.supplyState ? (
-                              <span className="font-semibold text-slate-800 dark:text-slate-100 truncate">
-                                {issLocationStatus.supplyCity || 'Sem município'}
-                                {issLocationStatus.supplyState ? ` / ${issLocationStatus.supplyState}` : ' / Sem UF'}
-                              </span>
-                            ) : (
-                              <span className="font-medium italic text-amber-700 dark:text-amber-300">
-                                Não informado
-                              </span>
-                            )}
-                            {issLocationStatus.supplyIbgeInvalid ? (
-                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-200/80 dark:border-amber-500/30">
-                                {issLocationStatus.supplyIbge.length === 0 ? 'Sem IBGE' : `IBGE ${issLocationStatus.supplyIbge} (7 díg.)`}
-                              </span>
-                            ) : (
-                              <span className="font-mono tabular-nums text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-white/80 dark:bg-slate-900/70 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700/70">
-                                IBGE {issLocationStatus.supplyIbge}
-                              </span>
-                            )}
-                          </div>
-
-                          <span className="hidden sm:inline text-slate-300 dark:text-slate-600 select-none">•</span>
-
-                          {/* Resumo: Local de Incidência do ISSQN */}
-                          <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-400">
-                              Incidência ISSQN
-                            </span>
-                            {issLocationStatus.isSameLocation ? (
-                              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-slate-200/70 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300">
-                                Mesmo local
-                              </span>
-                            ) : (
-                              <>
-                                {issLocationStatus.incidenceCity || issLocationStatus.incidenceState ? (
-                                  <span className="font-semibold text-slate-800 dark:text-slate-100 truncate">
-                                    {issLocationStatus.incidenceCity || 'Sem município'}
-                                    {issLocationStatus.incidenceState ? ` / ${issLocationStatus.incidenceState}` : ' / Sem UF'}
-                                  </span>
-                                ) : (
-                                  <span className="font-medium italic text-amber-700 dark:text-amber-300">
-                                    Não informado
-                                  </span>
-                                )}
-                                {issLocationStatus.incidenceIbgeInvalid ? (
-                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-200/80 dark:border-amber-500/30">
-                                    {issLocationStatus.incidenceIbge.length === 0 ? 'Sem IBGE' : `IBGE ${issLocationStatus.incidenceIbge} (7 díg.)`}
-                                  </span>
-                                ) : (
-                                  <span className="font-mono tabular-nums text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-white/80 dark:bg-slate-900/70 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700/70">
-                                    IBGE {issLocationStatus.incidenceIbge}
-                                  </span>
-                                )}
-                              </>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Badge de Pendência + Botão Alterar / Recolher */}
-                      <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                        {issLocationStatus.hasMissing && (
-                          <Tooltip
-                            content={`Pendente: ${issLocationStatus.missingItems.join(' • ')}`}
-                            position="top"
-                          >
-                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-300/70 dark:border-amber-500/35 cursor-help">
-                              <AlertTriangle size={11} className="shrink-0" />
-                              <span>
-                                {issLocationStatus.onlyIbgeMissing
-                                  ? 'IBGE pendente'
-                                  : `${issLocationStatus.missingItems.length} ${
-                                      issLocationStatus.missingItems.length === 1 ? 'pendência' : 'pendências'
-                                    }`}
-                              </span>
-                            </span>
-                          </Tooltip>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() => setIsEditingIssLocations((prev) => !prev)}
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-all cursor-pointer ${
-                            isEditingIssLocations
-                              ? 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border-indigo-200 dark:border-indigo-500/35'
-                              : issLocationStatus.hasMissing
-                                ? 'bg-amber-600 hover:bg-amber-700 text-white border-amber-600 shadow-xs'
-                                : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
-                          }`}
-                        >
-                          {isEditingIssLocations ? (
-                            <>
-                              <ChevronUp size={13} />
-                              <span>Recolher</span>
-                            </>
-                          ) : (
-                            <>
-                              <Pencil size={12} />
-                              <span>{issLocationStatus.hasMissing ? 'Preencher' : 'Alterar locais'}</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Painel Expansível Sob Demanda com Busca Oficial IBGE */}
-                    {isEditingIssLocations && (
-                      <div className="px-3.5 pb-3.5 pt-3 border-t border-slate-200/80 dark:border-slate-700/70 bg-white/65 dark:bg-slate-900/45 space-y-3">
-                        {/* Controles rápidos: Mesma incidência + Atalhos Prestador / Tomador */}
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <Toggle
-                              checked={issIncidenceSameAsSupply}
-                              onChange={(checked) => {
-                                setIssIncidenceSameAsSupply(checked);
-                                if (checked) {
-                                  updateCurrentService({
-                                    iss_incidence_city: currentService.iss_supply_city,
-                                    iss_incidence_state: currentService.iss_supply_state,
-                                    iss_incidence_ibge: currentService.iss_supply_ibge,
-                                  });
-                                }
-                              }}
-                            />
-                            <span className="text-xs font-medium text-slate-700 dark:text-slate-200">
-                              Incidência do ISSQN no mesmo município do fornecimento
-                            </span>
-                          </div>
-
-                          {issIncidenceSameAsSupply && (
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              {(form.emitter_city || form.emitter_state || form.emitter_ibge_code) && (
-                                <Tooltip
-                                  content="Preencher com o município e código IBGE do Prestador"
-                                  position="top"
-                                >
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      updateCurrentService({
-                                        iss_supply_city: form.emitter_city || '',
-                                        iss_supply_state: form.emitter_state || '',
-                                        iss_supply_ibge: form.emitter_ibge_code || '',
-                                        iss_incidence_city: form.emitter_city || '',
-                                        iss_incidence_state: form.emitter_state || '',
-                                        iss_incidence_ibge: form.emitter_ibge_code || '',
-                                      })
-                                    }
-                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-500/15 transition-colors cursor-pointer"
-                                  >
-                                    <RotateCcw size={12} />
-                                    <span>Usar do Prestador</span>
-                                  </button>
-                                </Tooltip>
-                              )}
-
-                              {referenceRecipientLocation && (
-                                <Tooltip
-                                  content={`Preencher com o município do Tomador (${referenceRecipientLocation.city || '—'}${referenceRecipientLocation.state ? `/${referenceRecipientLocation.state}` : ''})`}
-                                  position="top"
-                                >
-                                  <button
-                                    type="button"
-                                    onClick={() => void applyRecipientLocationToIss('both')}
-                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/15 transition-colors cursor-pointer"
-                                  >
-                                    <Users size={12} />
-                                    <span>Usar do Tomador</span>
-                                  </button>
-                                </Tooltip>
-                              )}
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Seletores Inteligentes de Município (IBGE Automático) */}
-                        <div
-                          className={`grid grid-cols-1 gap-3 ${
-                            issIncidenceSameAsSupply ? '' : 'md:grid-cols-2'
-                          }`}
-                        >
-                          <NfseMunicipalityPicker
-                            label={
-                              issIncidenceSameAsSupply
-                                ? 'Município de Fornecimento e Incidência do ISSQN *'
-                                : 'Local do Fornecimento *'
-                            }
-                            city={currentService.iss_supply_city}
-                            state={currentService.iss_supply_state}
-                            ibge={currentService.iss_supply_ibge}
-                            hasError={
-                              issLocationStatus.supplyCityMissing ||
-                              issLocationStatus.supplyStateMissing ||
-                              issLocationStatus.supplyIbgeInvalid
-                            }
-                            headerAction={
-                              !issIncidenceSameAsSupply &&
-                              (form.emitter_city || form.emitter_state || form.emitter_ibge_code) ? (
-                                <Tooltip
-                                  content="Copiar município e IBGE do Prestador"
-                                  position="top"
-                                >
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      updateCurrentService({
-                                        iss_supply_city: form.emitter_city || '',
-                                        iss_supply_state: form.emitter_state || '',
-                                        iss_supply_ibge: form.emitter_ibge_code || '',
-                                      })
-                                    }
-                                    className="inline-flex items-center gap-1 text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline shrink-0 cursor-pointer"
-                                  >
-                                    <RotateCcw size={11} />
-                                    <span>Usar do Prestador</span>
-                                  </button>
-                                </Tooltip>
-                              ) : undefined
-                            }
-                            onSelect={({ city, state, ibge }) =>
-                              updateCurrentService(
-                                issIncidenceSameAsSupply
-                                  ? {
-                                      iss_supply_city: city,
-                                      iss_supply_state: state,
-                                      iss_supply_ibge: ibge,
-                                      iss_incidence_city: city,
-                                      iss_incidence_state: state,
-                                      iss_incidence_ibge: ibge,
-                                    }
-                                  : {
-                                      iss_supply_city: city,
-                                      iss_supply_state: state,
-                                      iss_supply_ibge: ibge,
-                                    }
-                              )
-                            }
-                            onClear={() =>
-                              updateCurrentService(
-                                issIncidenceSameAsSupply
-                                  ? {
-                                      iss_supply_city: '',
-                                      iss_supply_state: '',
-                                      iss_supply_ibge: '',
-                                      iss_incidence_city: '',
-                                      iss_incidence_state: '',
-                                      iss_incidence_ibge: '',
-                                    }
-                                  : {
-                                      iss_supply_city: '',
-                                      iss_supply_state: '',
-                                      iss_supply_ibge: '',
-                                    }
-                              )
-                            }
-                          />
-
-                          {!issIncidenceSameAsSupply && (
-                            <NfseMunicipalityPicker
-                              label="Local de Incidência do ISSQN *"
-                              city={currentService.iss_incidence_city}
-                              state={currentService.iss_incidence_state}
-                              ibge={currentService.iss_incidence_ibge}
-                              hasError={
-                                issLocationStatus.incidenceCityMissing ||
-                                issLocationStatus.incidenceStateMissing ||
-                                issLocationStatus.incidenceIbgeInvalid
-                              }
-                              headerAction={
-                                referenceRecipientLocation ? (
-                                  <Tooltip
-                                    content={`Usar município do Tomador (${referenceRecipientLocation.city || '—'}${referenceRecipientLocation.state ? `/${referenceRecipientLocation.state}` : ''})`}
-                                    position="top"
-                                  >
-                                    <button
-                                      type="button"
-                                      onClick={() => void applyRecipientLocationToIss('incidence')}
-                                      className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline shrink-0 cursor-pointer"
-                                    >
-                                      <Users size={11} />
-                                      <span>Usar do Tomador</span>
-                                    </button>
-                                  </Tooltip>
-                                ) : undefined
-                              }
-                              onSelect={({ city, state, ibge }) =>
-                                updateCurrentService({
-                                  iss_incidence_city: city,
-                                  iss_incidence_state: state,
-                                  iss_incidence_ibge: ibge,
-                                })
-                              }
-                              onClear={() =>
-                                updateCurrentService({
-                                  iss_incidence_city: '',
-                                  iss_incidence_state: '',
-                                  iss_incidence_ibge: '',
-                                })
-                              }
-                            />
-                          )}
-                        </div>
-                      </div>
-                    )}
-                  </div>
+                  {/* Faixa Resumo Minimalista de Locais (País, Fornecimento & Incidência ISSQN) com Edição Sob Demanda */}
+                  <NfseIssLocationsBar
+                    contextKey={currentService.id}
+                    supplyCountryCode={currentService.iss_supply_country_code || 'BR'}
+                    supply={{
+                      city: currentService.iss_supply_city,
+                      state: currentService.iss_supply_state,
+                      ibge: currentService.iss_supply_ibge,
+                    }}
+                    incidence={{
+                      city: currentService.iss_incidence_city,
+                      state: currentService.iss_incidence_state,
+                      ibge: currentService.iss_incidence_ibge,
+                    }}
+                    emitterLocation={{
+                      city: form.emitter_city || '',
+                      state: form.emitter_state || '',
+                      ibge: form.emitter_ibge_code || '',
+                    }}
+                    recipientLocation={
+                      referenceRecipientLocation
+                        ? {
+                            city: referenceRecipientLocation.city || '',
+                            state: referenceRecipientLocation.state || '',
+                            ibge: referenceRecipientLocation.ibge_code || '',
+                          }
+                        : null
+                    }
+                    onChangeSupplyCountryCode={(code) =>
+                      updateCurrentService({ iss_supply_country_code: code || 'BR' })
+                    }
+                    onChangeSupply={({ city, state, ibge }) =>
+                      updateCurrentService({
+                        iss_supply_city: city,
+                        iss_supply_state: state,
+                        iss_supply_ibge: ibge,
+                      })
+                    }
+                    onChangeIncidence={({ city, state, ibge }) =>
+                      updateCurrentService({
+                        iss_incidence_city: city,
+                        iss_incidence_state: state,
+                        iss_incidence_ibge: ibge,
+                      })
+                    }
+                  />
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
                     <Select
@@ -2145,6 +2023,51 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                       className="glass-chat-field"
                     />
                   </div>
+
+                  {currentService.iss_operation_nature === 'exportacao' && (
+                    (currentService.iss_supply_country_code || 'BR').trim().toUpperCase() === 'BR' ? (
+                      <div className="p-3.5 rounded-xl border border-indigo-200/80 dark:border-indigo-500/30 bg-indigo-50/50 dark:bg-indigo-500/10 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <Globe size={14} className="text-indigo-600 dark:text-indigo-400 shrink-0" />
+                            <span className="text-xs font-semibold text-indigo-800 dark:text-indigo-300">
+                              País do Resultado do Serviço (cPaisResult) *
+                            </span>
+                          </div>
+                          {!currentService.iss_result_country_code && (
+                            <Tooltip
+                              content="Obrigatório na Sefin Nacional (E0590) para Exportação de Serviço com fornecimento no Brasil (tribISSQN = 3). Informe o país onde o serviço produziu resultado."
+                              position="top"
+                            >
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 cursor-help">
+                                <AlertTriangle size={11} />
+                                Obrigatório na exportação
+                              </span>
+                            </Tooltip>
+                          )}
+                        </div>
+                        <SearchableSelect
+                          value={currentService.iss_result_country_code || ''}
+                          onChange={(val) =>
+                            updateCurrentService({ iss_result_country_code: (val || '').trim().toUpperCase().slice(0, 2) })
+                          }
+                          options={NFSE_COUNTRY_SELECT_OPTIONS}
+                          placeholder="Selecione o país onde ocorreu o resultado do serviço (ISO-2)..."
+                          className="glass-chat-field"
+                        />
+                        <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                          Exigido pela Sefin Nacional nos cenários de exportação com execução no Brasil (planilha EXPORTACAO_EMISSÃO_NFS-e). Pode diferir do país do tomador quando o benefício do serviço ocorrer em outro país.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-800/40 flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-400">
+                        <Globe size={14} className="text-indigo-500 dark:text-indigo-400 shrink-0" />
+                        <span>
+                          <strong className="text-slate-700 dark:text-slate-200">País do Resultado (cPaisResult) dispensado:</strong> como o fornecimento já ocorre no exterior (tag <code className="font-mono text-[10px]">&lt;cPaisPrestacao&gt;</code>), a Sefin Nacional proíbe informar <code className="font-mono text-[10px]">&lt;cPaisResult&gt;</code> (regra E0591) — o campo é omitido automaticamente no XML.
+                        </span>
+                      </div>
+                    )
+                  )}
 
                   {currentService.iss_operation_nature === 'imune' && (
                     <Select
@@ -2525,7 +2448,20 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                           cTribNac={currentService.national_code}
                           nbsCode={currentService.nbs_code}
                           value={currentService.ibs_cbs_cst}
-                          onChange={(val) => updateCurrentService({ ibs_cbs_cst: val })}
+                          onChange={(val) => {
+                            const patch: Partial<NfseServiceItem> = { ibs_cbs_cst: val };
+                            if (isIndOpDisallowedForCst(val)) {
+                              patch.ibs_cbs_indop = '';
+                            } else if (!currentService.ibs_cbs_indop) {
+                              const suggested = getSuggestedIndOpForService(
+                                currentService.national_code,
+                                currentService.nbs_code,
+                                val
+                              );
+                              if (suggested) patch.ibs_cbs_indop = suggested;
+                            }
+                            updateCurrentService(patch);
+                          }}
                           placeholder="Ex.: 000 / 200"
                         />
                       </div>
@@ -2536,12 +2472,29 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                           nbsCode={currentService.nbs_code}
                           cst={currentService.ibs_cbs_cst}
                           value={currentService.ibs_cbs_cclasstrib}
-                          onChange={(val) => updateCurrentService({ ibs_cbs_cclasstrib: val })}
+                          onChange={(val) => {
+                            const patch: Partial<NfseServiceItem> = { ibs_cbs_cclasstrib: val };
+                            if (isIndOpDisallowedForCst(val)) {
+                              patch.ibs_cbs_indop = '';
+                            }
+                            updateCurrentService(patch);
+                          }}
                           onSelectCClassTrib={(item: NfseCClassTribItem) => {
-                            updateCurrentService({
+                            const patch: Partial<NfseServiceItem> = {
                               ibs_cbs_cclasstrib: item.code,
                               ibs_cbs_cst: item.cst,
-                            });
+                            };
+                            if (isIndOpDisallowedForCst(item.cst)) {
+                              patch.ibs_cbs_indop = '';
+                            } else if (!currentService.ibs_cbs_indop) {
+                              const suggested = getSuggestedIndOpForService(
+                                currentService.national_code,
+                                currentService.nbs_code,
+                                item.cst
+                              );
+                              if (suggested) patch.ibs_cbs_indop = suggested;
+                            }
+                            updateCurrentService(patch);
                           }}
                           placeholder="Ex.: 200052"
                         />
@@ -2551,6 +2504,7 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                           label="Indicador Oper. (cIndOp)"
                           cTribNac={currentService.national_code}
                           nbsCode={currentService.nbs_code}
+                          cstCode={currentService.ibs_cbs_cst || currentService.ibs_cbs_cclasstrib}
                           value={currentService.ibs_cbs_indop}
                           onChange={(val) => updateCurrentService({ ibs_cbs_indop: val })}
                           placeholder="Ex.: 100301"
@@ -3510,6 +3464,69 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                             <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
                               Serviço adquirido para uso ou consumo próprio do tomador.
                             </p>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Card 3: Intermediário do Serviço vinculado a este Tomador (Opcional — <interm>) */}
+                      <div className="rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 glass-card-inset overflow-hidden">
+                        <div className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="p-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 shrink-0">
+                              <Users size={14} />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                                  Intermediário do Serviço (Opcional)
+                                </span>
+                                {currentRecipient.has_intermediary && currentRecipient.intermediary_data?.legal_name && (
+                                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-500/30 truncate max-w-[220px]">
+                                    {currentRecipient.intermediary_data.legal_name}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                Vincule um intermediário específico para este tomador (ex.: plataforma, agência ou corretora).
+                              </p>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                            <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                              {currentRecipient.has_intermediary ? 'Ativado' : 'Não possui'}
+                            </span>
+                            <Toggle
+                              checked={Boolean(currentRecipient.has_intermediary)}
+                              onChange={(checked) =>
+                                updateCurrentRecipient({
+                                  has_intermediary: checked,
+                                  intermediary_data: checked
+                                    ? currentRecipient.intermediary_data || createEmptyNfsePartyInfo()
+                                    : currentRecipient.intermediary_data,
+                                })
+                              }
+                            />
+                          </div>
+                        </div>
+
+                        <div
+                          aria-hidden={!currentRecipient.has_intermediary}
+                          className={`grid transition-[grid-template-rows,opacity] duration-300 ease-in-out ${
+                            currentRecipient.has_intermediary
+                              ? 'grid-rows-[1fr] opacity-100'
+                              : 'grid-rows-[0fr] opacity-0 pointer-events-none'
+                          }`}
+                        >
+                          <div className="overflow-hidden">
+                            <div className="p-4 border-t border-slate-200/80 dark:border-slate-700/70">
+                              <NfsePartyFields
+                                entityLabel="Intermediário do Serviço"
+                                value={currentRecipient.intermediary_data || createEmptyNfsePartyInfo()}
+                                onChange={(nextInterm) =>
+                                  updateCurrentRecipient({ intermediary_data: nextInterm })
+                                }
+                              />
+                            </div>
                           </div>
                         </div>
                       </div>

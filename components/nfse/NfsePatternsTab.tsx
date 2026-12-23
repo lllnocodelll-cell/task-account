@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   Search,
   Lock,
+  MapPin,
 } from 'lucide-react';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
@@ -144,6 +145,14 @@ export const NfsePatternsTab: React.FC<NfsePatternsTabProps> = ({
                       <Lock size={11} />
                       {formatCpfCnpjDisplay(pattern.emitter_cnpj)}
                     </p>
+                    {(pattern.emitter_city || pattern.emitter_state) && (
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1 mt-0.5 truncate">
+                        <MapPin size={11} className="shrink-0 text-slate-400 dark:text-slate-500" />
+                        <span className="truncate">
+                          {[pattern.emitter_city, pattern.emitter_state].filter(Boolean).join('/')}
+                        </span>
+                      </p>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">

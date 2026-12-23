@@ -264,7 +264,19 @@ export function buildDpsXmlV1(ctx: DpsBuildContext): { dpsId: string; xml: strin
     `</toma>`;
 
   // 3. Serviço + Exportação (comExt) + Informações Complementares
+  const cPaisPrestacao = String(
+    snap.supply_location?.country_code || service?.iss_supply_country_code || 'BR'
+  )
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z]/g, '')
+    .slice(0, 2);
+  const isForeignSupply = cPaisPrestacao.length === 2 && cPaisPrestacao !== 'BR';
   const cLocPrestacao = digitsOnly(snap.supply_location?.ibge || service?.iss_supply_ibge || emitterIbge);
+  const locPrestXml = isForeignSupply
+    ? `<locPrest>${tag('cPaisPrestacao', cPaisPrestacao)}</locPrest>`
+    : `<locPrest>${tag('cLocPrestacao', cLocPrestacao || emitterIbge)}</locPrest>`;
+
   const cTribNac = digitsOnly(invoice.national_code || service?.national_code);
   if (cTribNac.length !== 6) {
     throw new Error(
@@ -277,15 +289,27 @@ export function buildDpsXmlV1(ctx: DpsBuildContext): { dpsId: string; xml: strin
   let comExtXml = '';
   const exp = snap.export_comex;
   if (exp && exp.mode) {
+    // Sefin Nacional v1.02:
+    // - <vFatura> substitui <vServMoeda> após <tpMoeda>
+    // - Em mecAFComexP, mecAFComexT e movTempBens, o valor 00/0 significa "Desconhecido" (proibido na emissão — E0341).
+    //   Normalizamos 00/0/vazio para 01 ("Nenhum") e 1 ("Não") mantendo compatibilidade com rascunhos/padrões já salvos.
+    const rawMecP = String(exp.mec_comex_emitter ?? '').trim();
+    const mecAFComexP = !rawMecP || rawMecP === '0' || rawMecP === '00' ? '01' : rawMecP.padStart(2, '0');
+    const rawMecT = String(exp.mec_comex_recipient ?? '').trim();
+    const mecAFComexT = !rawMecT || rawMecT === '0' || rawMecT === '00' ? '01' : rawMecT.padStart(2, '0');
+    const rawMovTemp = String(exp.temp_goods_link ?? '').trim();
+    const movTempBens = !rawMovTemp || rawMovTemp === '0' ? '1' : rawMovTemp;
+
     comExtXml =
       `<comExt>` +
       tag('mdPrestacao', exp.mode) +
       tag('vincPrest', exp.party_link || '0') +
       tag('tpMoeda', exp.currency_code || '220') +
-      tag('vServMoeda', fmt2(exp.foreign_amount ?? invoice.gross_amount)) +
-      tag('mecAFComexP', exp.mec_comex_emitter || '00') +
-      tag('mecAFComexT', exp.mec_comex_recipient || '00') +
-      tag('movTempBens', exp.temp_goods_link || '0') +
+      (exp.invoice_number ? tag('nFatura', String(exp.invoice_number).trim()) : '') +
+      tag('vFatura', fmt2(exp.foreign_amount ?? invoice.gross_amount)) +
+      tag('mecAFComexP', mecAFComexP) +
+      tag('mecAFComexT', mecAFComexT) +
+      tag('movTempBens', movTempBens) +
       tag('mdic', exp.mdic_share ? '1' : '0') +
       `</comExt>`;
   }
@@ -296,7 +320,7 @@ export function buildDpsXmlV1(ctx: DpsBuildContext): { dpsId: string; xml: strin
 
   const servXml =
     `<serv>` +
-    `<locPrest>${tag('cLocPrestacao', cLocPrestacao || emitterIbge)}</locPrest>` +
+    locPrestXml +
     `<cServ>${tag('cTribNac', cTribNac)}${tag('cTribMun', cTribMun)}${tag('cNBS', cNbs)}${tag('xDescServ', invoice.service_description)}</cServ>` +
     comExtXml +
     infoComplXml +
@@ -315,40 +339,68 @@ export function buildDpsXmlV1(ctx: DpsBuildContext): { dpsId: string; xml: strin
   const dedXml = vDed > 0 ? `<vDedRed>${tag('vDR', fmt2(vDed))}</vDedRed>` : '';
 
   const tribISSQN = mapIssNature(snap.iss_operation_nature || service?.iss_operation_nature);
+  // Sefin Nacional (E0590 / E0591 — planilha EXPORTACAO_EMISSÃO_NFS-e):
+  // <cPaisResult> é obrigatório quando tribISSQN = 3 (Exportação) COM prestação no Brasil (<cLocPrestacao>)
+  // e PROIBIDO quando a prestação já ocorre no exterior (<cPaisPrestacao>) ou quando tribISSQN != 3.
+  const shouldSendResultCountry = tribISSQN === '3' && !isForeignSupply;
+  const rawResultCountry = shouldSendResultCountry
+    ? String(
+        snap.iss_result_country_code ||
+          service?.iss_result_country_code ||
+          recipient?.foreign_country_code ||
+          manualRec?.foreign_country_code ||
+          ''
+      )
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z]/g, '')
+        .slice(0, 2)
+    : '';
+  const cPaisResultXml =
+    shouldSendResultCountry && rawResultCountry.length === 2 && rawResultCountry !== 'BR'
+      ? tag('cPaisResult', rawResultCountry)
+      : '';
   const tpImunidade = tribISSQN === '2' ? tag('tpImunidade', service?.iss_immunity_type || '0') : '';
   const tpRetISSQN = invoice.iss_retained ? '2' : '1';
   const issRateNum = Number(invoice.iss_rate) || 0;
-  // Para MEI (opSimpNac=2) ou Simples apurado no DAS (opSimpNac=3 + regApTribSN=1) não retido, pAliq pode ser omitida se 0
-  const pAliqXml = issRateNum > 0 ? tag('pAliq', fmt2(issRateNum)) : '';
+  // MEI (opSimpNac=2) ou Simples Tradicional no DAS (opSimpNac=3 + regApTribSN=1) sem retenção:
+  // omitir <pAliq> para evitar rejeição E0625 na Sefin Nacional
+  const isIssPaidInDas =
+    opSimpNac === '2' ||
+    (opSimpNac === '3' && regApTribSN === '1' && !invoice.iss_retained);
+  const pAliqXml = !isIssPaidInDas && tribISSQN === '1' && issRateNum > 0 ? tag('pAliq', fmt2(issRateNum)) : '';
 
   const tribMunXml =
     `<tribMun>` +
     tag('tribISSQN', tribISSQN) +
+    cPaisResultXml +
     tpImunidade +
     tag('tpRetISSQN', tpRetISSQN) +
     pAliqXml +
     `</tribMun>`;
 
-  // Tributos Federais
+  // Tributos Federais (NT 007: somente CST 01, 02 e 03 destacam base/alíquota/valor de PIS/COFINS Apuração Própria;
+  // CST 00, 04, 05, 06, 07, 08 e 09 mantêm apuração própria zerada/omitida)
   const split = snap.tax_split_amounts || {};
-  const cstPisCofins = service?.pis_cofins_cst || '00';
+  const cstPisCofins = String(split.pis_cofins_cst || service?.pis_cofins_cst || '00').trim();
   const tpRetPisCofins = invoice.pis_cofins_csll_type || '0';
-  const vPis = Number(split.pis_amount) || 0;
-  const vCofins = Number(split.cofins_amount) || 0;
+  const isOwnPisCofinsTaxable = cstPisCofins === '01' || cstPisCofins === '02' || cstPisCofins === '03';
+  const vPisOwn = isOwnPisCofinsTaxable ? Number(split.pis_own_amount ?? split.pis_amount ?? 0) : 0;
+  const vCofinsOwn = isOwnPisCofinsTaxable ? Number(split.cofins_own_amount ?? split.cofins_amount ?? 0) : 0;
   const vCsll = Number(split.csll_amount) || 0;
   const vIrrf = Number(invoice.irrf_amount) || 0;
   const vInss = Number(invoice.inss_amount) || 0;
 
   let pisCofinsXml = '';
-  if (cstPisCofins !== '00' || tpRetPisCofins !== '0' || vPis > 0 || vCofins > 0) {
+  if (cstPisCofins !== '00' || tpRetPisCofins !== '0') {
     pisCofinsXml =
       `<piscofins>` +
       tag('CST', cstPisCofins) +
-      (Number(invoice.csrf_base) > 0 ? tag('vBCPisCofins', fmt2(invoice.csrf_base)) : '') +
-      (Number(service?.pis_rate) > 0 ? tag('pAliqPis', fmt2(service.pis_rate)) : '') +
-      (Number(service?.cofins_rate) > 0 ? tag('pAliqCofins', fmt2(service.cofins_rate)) : '') +
-      (vPis > 0 ? tag('vPis', fmt2(vPis)) : '') +
-      (vCofins > 0 ? tag('vCofins', fmt2(vCofins)) : '') +
+      (isOwnPisCofinsTaxable && Number(invoice.csrf_base) > 0 ? tag('vBCPisCofins', fmt2(invoice.csrf_base)) : '') +
+      (isOwnPisCofinsTaxable && Number(service?.pis_rate) > 0 ? tag('pAliqPis', fmt2(service.pis_rate)) : '') +
+      (isOwnPisCofinsTaxable && Number(service?.cofins_rate) > 0 ? tag('pAliqCofins', fmt2(service.cofins_rate)) : '') +
+      (isOwnPisCofinsTaxable && vPisOwn > 0 ? tag('vPis', fmt2(vPisOwn)) : '') +
+      (isOwnPisCofinsTaxable && vCofinsOwn > 0 ? tag('vCofins', fmt2(vCofinsOwn)) : '') +
       tag('tpRetPisCofins', tpRetPisCofins) +
       `</piscofins>`;
   }
@@ -379,17 +431,20 @@ export function buildDpsXmlV1(ctx: DpsBuildContext): { dpsId: string; xml: strin
     `</valores>`;
 
   // IBS/CBS (NT 009 v1.02: IBSCBS -> indFinal -> cIndOp -> valores -> trib -> CST / cClassTrib)
+  // Regra E0859: CSTs com ind_gIBSCBS = 0 (400, 410, 800, 810, 820) NÃO permitem informar <cIndOp>.
+  const CST_WITHOUT_INDOP = new Set(['400', '410', '800', '810', '820']);
   const ibsCbs = snap.ibs_cbs;
   let ibsCbsXml = '';
   if (ibsCbs && (ibsCbs.cst || ibsCbs.cclasstrib)) {
     const indFinal = snap.recipient_flags?.use_consumption ? '1' : '0';
-    const cIndOp = digitsOnly(ibsCbs.indop);
     const cstIbs = digitsOnly(ibsCbs.cst);
     const cClassTrib = digitsOnly(ibsCbs.cclasstrib);
+    const cstPrefix = (cstIbs || cClassTrib).slice(0, 3);
+    const cIndOp = CST_WITHOUT_INDOP.has(cstPrefix) ? '' : digitsOnly(ibsCbs.indop);
     ibsCbsXml =
       `<IBSCBS>` +
       tag('indFinal', indFinal) +
-      tag('cIndOp', cIndOp) +
+      (cIndOp ? tag('cIndOp', cIndOp) : '') +
       `<valores><trib>` +
       tag('CST', cstIbs) +
       tag('cClassTrib', cClassTrib) +
@@ -400,8 +455,11 @@ export function buildDpsXmlV1(ctx: DpsBuildContext): { dpsId: string; xml: strin
   const finNFSe = String(invoice.fin_nfse || service?.fin_nfse || '0');
   const indDest = String(invoice.ind_dest || recipient?.ind_dest || '0');
 
-  // Intermediário do Serviço (<interm> — opcional)
-  const intermData = snap.intermediary || (pattern?.has_intermediary ? pattern?.intermediary_data : null);
+  // Intermediário do Serviço (<interm> — opcional: prioridade Nota > Tomador > Padrão legado)
+  const intermData =
+    snap.intermediary ||
+    (recipient?.has_intermediary ? recipient?.intermediary_data : null) ||
+    (pattern?.has_intermediary ? pattern?.intermediary_data : null);
   const intermXml = intermData ? buildPartyGroupXml('interm', intermData) : '';
 
   // Destinatário IBS/CBS (<dest> — exigido na NT 009 v1.02 quando indDest = 1)
@@ -428,9 +486,9 @@ export function buildDpsXmlV1(ctx: DpsBuildContext): { dpsId: string; xml: strin
     tag('cLocEmi', emitterIbge) +
     prestXml +
     tomaXml +
-    intermXml +
     tag('indDest', indDest) +
     destXml +
+    intermXml +
     servXml +
     valoresXml +
     ibsCbsXml +

@@ -28,6 +28,7 @@ import {
   FileCode,
   Loader2,
   Save,
+  MapPin,
 } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Input, SearchableSelect, Select, Textarea } from '../ui/Input';
@@ -41,8 +42,15 @@ import { NfseNumericInput } from './NfseNumericInput';
 import { NfseEmissionTagChips } from './NfseDescriptionTagEditor';
 import { NFSE_FILTER_INPUT_CLASS, NfseTableColumnFilter } from './NfseTableColumnFilter';
 import { NfseCClassTribPicker, NfseCstPicker, NfseIndOpPicker } from './NfseCatalogPickers';
-import { NfseCClassTribItem } from './nfseNationalCatalog';
+import {
+  getSuggestedIndOpForService,
+  isIndOpDisallowedForCst,
+  NfseCClassTribItem,
+} from './nfseNationalCatalog';
 import { NfsePartyFields } from './NfsePartyFields';
+import { NfseInvoiceActionMenu } from './NfseInvoiceActionMenu';
+import { NfseIssLocationsBar } from './NfseIssLocationsBar';
+import { NFSE_COUNTRY_SELECT_OPTIONS } from './nfseCountries';
 import {
   createEmptyNfsePartyInfo,
   EXPORT_MODE_OPTIONS,
@@ -319,9 +327,14 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
   const [overrideIssRetained, setOverrideIssRetained] = useState<boolean>(false);
   const [overrideIssDeductionValue, setOverrideIssDeductionValue] = useState<number>(0);
   const [overrideInssDeductionValue, setOverrideInssDeductionValue] = useState<number>(0);
+  const [overrideSupplyCountryCode, setOverrideSupplyCountryCode] = useState<string>('BR');
+  const [overrideResultCountryCode, setOverrideResultCountryCode] = useState<string>('');
   const [overrideSupplyCity, setOverrideSupplyCity] = useState<string>('');
   const [overrideSupplyState, setOverrideSupplyState] = useState<string>('');
   const [overrideSupplyIbge, setOverrideSupplyIbge] = useState<string>('');
+  const [overrideIncidenceCity, setOverrideIncidenceCity] = useState<string>('');
+  const [overrideIncidenceState, setOverrideIncidenceState] = useState<string>('');
+  const [overrideIncidenceIbge, setOverrideIncidenceIbge] = useState<string>('');
   const [overrideAdditionalInfo, setOverrideAdditionalInfo] = useState<string>('');
   const [overrideIrrfBase, setOverrideIrrfBase] = useState<number | null>(null);
   const [overrideIrrfRate, setOverrideIrrfRate] = useState<number>(0);
@@ -348,6 +361,10 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
   const [isConfirmModalOpen, setIsConfirmModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [previewInvoice, setPreviewInvoice] = useState<NfseInvoice | null>(null);
+  const [intermediaryPreview, setIntermediaryPreview] = useState<{
+    invoiceNumberLabel: string;
+    party: NfsePartyInfo;
+  } | null>(null);
   const [deleteDraftTarget, setDeleteDraftTarget] = useState<NfseInvoice | null>(null);
   const [isDeletingDraft, setIsDeletingDraft] = useState(false);
   const [loadingDanfseId, setLoadingDanfseId] = useState<string | null>(null);
@@ -413,9 +430,19 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
     setOverrideIssRetained(Boolean(service.iss_retained));
     setOverrideIssDeductionValue(Number(service.iss_deduction_value) || 0);
     setOverrideInssDeductionValue(Number(service.inss_deduction_value) || 0);
+    setOverrideSupplyCountryCode(service.iss_supply_country_code || 'BR');
+    const inferredResultCountry =
+      service.iss_result_country_code ||
+      (service.iss_supply_country_code && service.iss_supply_country_code !== 'BR'
+        ? service.iss_supply_country_code
+        : '');
+    setOverrideResultCountryCode(inferredResultCountry);
     setOverrideSupplyCity(service.iss_supply_city || selectedPattern?.emitter_city || '');
     setOverrideSupplyState(service.iss_supply_state || selectedPattern?.emitter_state || '');
     setOverrideSupplyIbge(service.iss_supply_ibge || selectedPattern?.emitter_ibge_code || '');
+    setOverrideIncidenceCity(service.iss_incidence_city || service.iss_supply_city || selectedPattern?.emitter_city || '');
+    setOverrideIncidenceState(service.iss_incidence_state || service.iss_supply_state || selectedPattern?.emitter_state || '');
+    setOverrideIncidenceIbge(service.iss_incidence_ibge || service.iss_supply_ibge || selectedPattern?.emitter_ibge_code || '');
     setOverrideAdditionalInfo(service.additional_info || '');
     setOverrideIrrfBase(null);
     setOverrideIrrfRate(Number(service.irrf_rate) || 0);
@@ -524,6 +551,15 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
     setOverrideIsUseConsumption(Boolean(recipient?.is_use_consumption));
     setOverrideIndDest(recipient?.ind_dest === '1' ? '1' : '0');
     setIbsCbsDest(normalizeNfsePartyInfo(recipient?.ibs_cbs_dest) || createEmptyNfsePartyInfo());
+    const recInterm = recipient?.has_intermediary
+      ? normalizeNfsePartyInfo(recipient.intermediary_data)
+      : null;
+    const legacyPatternInterm =
+      !recInterm && pattern.has_intermediary
+        ? normalizeNfsePartyInfo(pattern.intermediary_data)
+        : null;
+    setHasIntermediary(Boolean(recInterm || legacyPatternInterm));
+    setIntermediaryData(recInterm || legacyPatternInterm || createEmptyNfsePartyInfo());
 
     const suggestedValue = recipient?.default_amount ?? defaultService?.default_amount ?? null;
     setGrossAmount(suggestedValue !== null && suggestedValue !== undefined ? Number(suggestedValue) : null);
@@ -580,9 +616,14 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
     setOverrideCbsReduction(0);
     setOverrideIssDeductionValue(0);
     setOverrideInssDeductionValue(0);
+    setOverrideSupplyCountryCode('BR');
+    setOverrideResultCountryCode('');
     setOverrideSupplyCity('');
     setOverrideSupplyState('');
     setOverrideSupplyIbge('');
+    setOverrideIncidenceCity('');
+    setOverrideIncidenceState('');
+    setOverrideIncidenceIbge('');
     setOverrideAdditionalInfo('');
     setShowAdvancedTaxes(true);
   };
@@ -613,8 +654,6 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
     setConditionalDiscountAmount(0);
     resetManualRecipientFields();
     setShowAdvancedTaxes(true);
-    setHasIntermediary(Boolean(selectedPattern.has_intermediary));
-    setIntermediaryData(normalizeNfsePartyInfo(selectedPattern.intermediary_data) || createEmptyNfsePartyInfo());
 
     if (selectedPattern.recipients.length > 0) {
       setRecipientMode('linked');
@@ -633,6 +672,11 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
       setOverrideIsUseConsumption(false);
       setOverrideIndDest('0');
       setIbsCbsDest(createEmptyNfsePartyInfo());
+      const legacyPatternInterm = selectedPattern.has_intermediary
+        ? normalizeNfsePartyInfo(selectedPattern.intermediary_data)
+        : null;
+      setHasIntermediary(Boolean(legacyPatternInterm));
+      setIntermediaryData(legacyPatternInterm || createEmptyNfsePartyInfo());
       setGrossAmount(firstSvc?.default_amount !== null && firstSvc?.default_amount !== undefined ? Number(firstSvc.default_amount) : null);
       setDueDate('');
       setDescriptionTouched(false);
@@ -732,6 +776,7 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
       pisRate: selectedService.pis_rate,
       cofinsRate: selectedService.cofins_rate,
       csllRate: selectedService.csll_rate,
+      pisCofinsCst: selectedService.pis_cofins_cst,
       pisCofinsCsllType: overridePisCofinsType,
       deductFederalFromNet: selectedService.deduct_federal_from_net,
       recipientDocumentType: recipientMode === 'linked' ? selectedRecipient?.document_type : manualRecipientDocType,
@@ -750,6 +795,8 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
       cbsReductionPercent: overrideCbsReduction,
       ibsCbsDeductionValue: overrideIbsCbsDeductionValue,
       ibsCbsBaseOverride: overrideIbsCbsBase,
+      simplesOptant: selectedPattern.simples_optant,
+      simplesApurationRegime: selectedPattern.simples_apuration_regime,
       addIbsCbsToTotal,
     });
   }, [
@@ -1037,9 +1084,43 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
         ? Number(savedDeductions.inss_deduction_value)
         : Number(matchedService?.inss_deduction_value ?? 0)
     );
+    const savedIncidence = inv.payload_snapshot?.incidence_location;
+    setOverrideSupplyCountryCode(
+      savedSupply?.country_code || matchedService?.iss_supply_country_code || 'BR'
+    );
+    setOverrideResultCountryCode(
+      inv.payload_snapshot?.iss_result_country_code ||
+        matchedService?.iss_result_country_code ||
+        (savedSupply?.country_code && savedSupply.country_code !== 'BR' ? savedSupply.country_code : '') ||
+        ''
+    );
     setOverrideSupplyCity(savedSupply?.city || matchedService?.iss_supply_city || matchedPattern.emitter_city || '');
     setOverrideSupplyState(savedSupply?.state || matchedService?.iss_supply_state || matchedPattern.emitter_state || '');
     setOverrideSupplyIbge(savedSupply?.ibge || matchedService?.iss_supply_ibge || matchedPattern.emitter_ibge_code || '');
+    setOverrideIncidenceCity(
+      savedIncidence?.city ||
+        matchedService?.iss_incidence_city ||
+        savedSupply?.city ||
+        matchedService?.iss_supply_city ||
+        matchedPattern.emitter_city ||
+        ''
+    );
+    setOverrideIncidenceState(
+      savedIncidence?.state ||
+        matchedService?.iss_incidence_state ||
+        savedSupply?.state ||
+        matchedService?.iss_supply_state ||
+        matchedPattern.emitter_state ||
+        ''
+    );
+    setOverrideIncidenceIbge(
+      savedIncidence?.ibge ||
+        matchedService?.iss_incidence_ibge ||
+        savedSupply?.ibge ||
+        matchedService?.iss_supply_ibge ||
+        matchedPattern.emitter_ibge_code ||
+        ''
+    );
     setOverrideAdditionalInfo(inv.payload_snapshot?.additional_info ?? matchedService?.additional_info ?? '');
     setOverrideIrrfBase(savedBases?.irrf_base !== undefined && savedBases?.irrf_base !== null ? Number(savedBases.irrf_base) : null);
     setOverrideIrrfRate(savedRates?.irrf_rate !== undefined ? Number(savedRates.irrf_rate) : (matchedService?.irrf_rate ?? 0));
@@ -1109,11 +1190,14 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
         createEmptyNfsePartyInfo()
     );
     const savedInterm = normalizeNfsePartyInfo(inv.payload_snapshot?.intermediary);
+    const recipientInterm = matchedRecipient?.has_intermediary
+      ? normalizeNfsePartyInfo(matchedRecipient.intermediary_data)
+      : null;
     const patternInterm = matchedPattern.has_intermediary
       ? normalizeNfsePartyInfo(matchedPattern.intermediary_data)
       : null;
-    setHasIntermediary(Boolean(savedInterm || patternInterm));
-    setIntermediaryData(savedInterm || patternInterm || createEmptyNfsePartyInfo());
+    setHasIntermediary(Boolean(savedInterm || recipientInterm || patternInterm));
+    setIntermediaryData(savedInterm || recipientInterm || patternInterm || createEmptyNfsePartyInfo());
 
     if (mode === 'edit_draft') {
       setEditingDraftId(inv.id);
@@ -1184,11 +1268,32 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
         dps_competence_date: dpsCompetenceDate,
         net_amount_before_ibs_cbs: taxSummary.netAmount,
         iss_operation_nature: overrideNature,
+        iss_result_country_code:
+          overrideNature === 'exportacao' &&
+          (overrideSupplyCountryCode || 'BR').trim().toUpperCase() === 'BR' &&
+          overrideResultCountryCode.trim()
+            ? overrideResultCountryCode.trim().toUpperCase().slice(0, 2)
+            : null,
         conditional_discount: Number(conditionalDiscountAmount) || 0,
         supply_location: {
+          country_code: (overrideSupplyCountryCode || 'BR').trim().toUpperCase().slice(0, 2) || 'BR',
           city: overrideSupplyCity.trim() || selectedPattern.emitter_city || '',
           state: overrideSupplyState.trim().toUpperCase() || selectedPattern.emitter_state || '',
           ibge: overrideSupplyIbge.trim() || selectedService.iss_supply_ibge || selectedPattern.emitter_ibge_code || '',
+        },
+        incidence_location: {
+          city: overrideIncidenceCity.trim() || overrideSupplyCity.trim() || selectedPattern.emitter_city || '',
+          state:
+            overrideIncidenceState.trim().toUpperCase() ||
+            overrideSupplyState.trim().toUpperCase() ||
+            selectedPattern.emitter_state ||
+            '',
+          ibge:
+            overrideIncidenceIbge.trim() ||
+            overrideSupplyIbge.trim() ||
+            selectedService.iss_incidence_ibge ||
+            selectedPattern.emitter_ibge_code ||
+            '',
         },
         additional_info: overrideAdditionalInfo.trim() || null,
         deductions_override: {
@@ -1211,6 +1316,9 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
           pis_amount: taxSummary.pisAmount,
           cofins_amount: taxSummary.cofinsAmount,
           csll_amount: taxSummary.csllAmount,
+          pis_cofins_cst: selectedService.pis_cofins_cst || '00',
+          pis_own_amount: taxSummary.pisOwnAmount,
+          cofins_own_amount: taxSummary.cofinsOwnAmount,
         },
         export_comex: isExportOperation
           ? {
@@ -1247,7 +1355,9 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
         ibs_cbs: {
           cst: overrideIbsCbsCst.trim(),
           cclasstrib: overrideIbsCbsCclasstrib.trim(),
-          indop: overrideIbsCbsIndop.trim(),
+          indop: isIndOpDisallowedForCst(overrideIbsCbsCst || overrideIbsCbsCclasstrib)
+            ? ''
+            : overrideIbsCbsIndop.trim(),
           deduction_value: Number(overrideIbsCbsDeductionValue) || 0,
           base_amount: taxSummary.ibsCbsBase,
           ibs_rate: Number((overrideIbsUfRate + overrideIbsMunRate).toFixed(4)),
@@ -1387,7 +1497,14 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
         handleCancelEmissionProcess();
       }
       onInvoiceDeleted(deleteDraftTarget.id);
-      addToast('success', 'Rascunho excluído', 'O rascunho foi removido definitivamente.');
+      const isRejectedDel = deleteDraftTarget.status === 'rejeitada';
+      addToast(
+        'success',
+        isRejectedDel ? 'DPS rejeitada excluída' : 'Rascunho excluído',
+        isRejectedDel
+          ? 'A DPS rejeitada foi removida definitivamente.'
+          : 'O rascunho foi removido definitivamente.'
+      );
       setDeleteDraftTarget(null);
     } catch (err: any) {
       addToast('error', 'Erro ao excluir rascunho', err?.message || 'Não foi possível excluir o rascunho.');
@@ -1460,7 +1577,8 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
   const handleOpenDanfsePdf = async (inv: NfseInvoice) => {
     try {
       setLoadingDanfseId(inv.id);
-      if (inv.danfse_pdf_path) {
+      const isDraft = !inv.access_key || inv.status === 'rascunho' || inv.status === 'rejeitada';
+      if (inv.danfse_pdf_path && !isDraft) {
         const pdfName = buildNfseDownloadFileName({
           prefix: 'NFSe',
           invoiceNumber: inv.nfse_number || inv.dps_number || 'rascunho',
@@ -1472,10 +1590,151 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
         return;
       }
       const matchedPattern = patterns.find((p) => p.id === inv.pattern_id) || null;
-      await downloadDanfsePdf(inv, matchedPattern);
-      addToast('success', 'DANFSe PDF baixado', 'O arquivo PDF do DANFSe v2.0 foi salvo no seu computador.');
+      await downloadDanfsePdf(inv, matchedPattern, { isDraft });
+      addToast(
+        'success',
+        isDraft ? 'Prévia em PDF baixada' : 'DANFSe PDF baixado',
+        isDraft
+          ? 'PDF de rascunho gerado sem valor fiscal para validação do tomador.'
+          : 'O arquivo PDF do DANFSe v2.0 foi salvo no seu computador.'
+      );
     } catch (err: any) {
-      addToast('error', 'Erro ao baixar DANFSe (PDF)', err?.message || 'Não foi possível gerar o PDF.');
+      addToast('error', 'Erro ao gerar PDF', err?.message || 'Não foi possível gerar o PDF.');
+    } finally {
+      setLoadingDanfseId(null);
+    }
+  };
+
+  const handleDownloadFormDraftPdf = async () => {
+    if (!selectedPattern || !selectedClient || !selectedService) {
+      addToast('warning', 'Dados insuficientes', 'Selecione Prestador e Serviço antes de gerar a prévia em PDF.');
+      return;
+    }
+    try {
+      setLoadingDanfseId('form-preview');
+      const nowIso = new Date().toISOString();
+      const previewDraft: NfseInvoice = {
+        id: editingDraftId || 'form-preview',
+        org_id: orgId,
+        pattern_id: selectedPattern.id,
+        client_id: selectedClient.id,
+        service_id: selectedService.id,
+        recipient_id: activeRecipientData.id,
+        emitter_cnpj: selectedClient.document,
+        emitter_name: selectedClient.companyName,
+        recipient_document: activeRecipientData.document || '-',
+        recipient_name: activeRecipientData.name || 'TOMADOR A DEFINIR',
+        service_title: selectedService.service_title,
+        national_code: selectedService.national_code,
+        municipal_code: selectedService.municipal_code,
+        nbs_code: selectedService.nbs_code,
+        dps_series: selectedPattern.dps_series,
+        dps_number: selectedPattern.dps_next_number,
+        fin_nfse: selectedService.fin_nfse || '0',
+        ind_dest: overrideIndDest,
+        nfse_number: null,
+        access_key: null,
+        environment: selectedPattern.environment,
+        status: 'rascunho',
+        competence,
+        issue_date: issueDate,
+        due_date: dueDate || null,
+        service_description: serviceDescription.trim() || selectedService.description_template || '-',
+        gross_amount: Number(grossAmount) || 0,
+        deductions_amount: taxSummary.deductionsAmount,
+        discount_amount: Number(discountAmount) || 0,
+        iss_base: taxSummary.issBase,
+        iss_rate: overrideIssRate,
+        iss_amount: taxSummary.issAmount,
+        iss_retained: overrideIssRetained,
+        approx_tax_amount: taxSummary.approxTaxAmount,
+        irrf_base: taxSummary.irrfBase,
+        irrf_amount: taxSummary.irrfAmount,
+        inss_base: taxSummary.inssBase,
+        inss_amount: taxSummary.inssAmount,
+        csrf_base: taxSummary.csrfBase,
+        csrf_amount: taxSummary.csrfAmount,
+        ibs_cbs_base: taxSummary.ibsCbsBase,
+        ibs_cbs_deduction_amount: taxSummary.ibsCbsDeductionAmount,
+        ibs_uf_amount: taxSummary.ibsUfAmount,
+        ibs_mun_amount: taxSummary.ibsMunAmount,
+        ibs_total_amount: taxSummary.ibsTotalAmount,
+        cbs_amount: taxSummary.cbsAmount,
+        ibs_cbs_total_amount: taxSummary.ibsCbsTotalAmount,
+        pis_cofins_csll_type: overridePisCofinsType,
+        net_amount: taxSummary.netAmountWithIbsCbs,
+        payload_snapshot: {
+          dps_competence_date: dpsCompetenceDate,
+          net_amount_before_ibs_cbs: taxSummary.netAmount,
+          iss_operation_nature: overrideNature,
+          conditional_discount: Number(conditionalDiscountAmount) || 0,
+          supply_location: {
+            city: overrideSupplyCity.trim() || selectedPattern.emitter_city || '',
+            state: overrideSupplyState.trim().toUpperCase() || selectedPattern.emitter_state || '',
+            ibge: overrideSupplyIbge.trim() || selectedService.iss_supply_ibge || selectedPattern.emitter_ibge_code || '',
+          },
+          additional_info: overrideAdditionalInfo.trim() || null,
+          tax_split_amounts: {
+            pis_amount: taxSummary.pisAmount,
+            cofins_amount: taxSummary.cofinsAmount,
+            csll_amount: taxSummary.csllAmount,
+          },
+          manual_recipient:
+            recipientMode === 'manual'
+              ? {
+                  document_type: manualRecipientDocType,
+                  email: manualRecipientEmail.trim() || null,
+                  phone: manualRecipientPhone.trim() || null,
+                  zip_code: manualRecipientZip.trim() || null,
+                  street: manualRecipientStreet.trim() || null,
+                  street_number: manualRecipientNumber.trim() || null,
+                  complement: manualRecipientComplement.trim() || null,
+                  neighborhood: manualRecipientNeighborhood.trim() || null,
+                  city: manualRecipientCity.trim() || null,
+                  state: manualRecipientState.trim() || null,
+                  ibge_code: manualRecipientIbge.trim() || null,
+                }
+              : null,
+          ibs_cbs: {
+            cst: overrideIbsCbsCst.trim(),
+            cclasstrib: overrideIbsCbsCclasstrib.trim(),
+            indop: isIndOpDisallowedForCst(overrideIbsCbsCst || overrideIbsCbsCclasstrib)
+              ? ''
+              : overrideIbsCbsIndop.trim(),
+            deduction_value: Number(overrideIbsCbsDeductionValue) || 0,
+            base_amount: taxSummary.ibsCbsBase,
+            ibs_uf_rate: overrideIbsUfRate,
+            ibs_uf_reduction: overrideIbsUfReduction,
+            ibs_uf_effective_rate: taxSummary.ibsUfEffectiveRate,
+            ibs_uf_amount: taxSummary.ibsUfAmount,
+            ibs_mun_rate: overrideIbsMunRate,
+            ibs_mun_reduction: overrideIbsMunReduction,
+            ibs_mun_effective_rate: taxSummary.ibsMunEffectiveRate,
+            ibs_mun_amount: taxSummary.ibsMunAmount,
+            ibs_total_amount: taxSummary.ibsTotalAmount,
+            cbs_rate: overrideCbsRate,
+            cbs_reduction: overrideCbsReduction,
+            cbs_effective_rate: taxSummary.cbsEffectiveRate,
+            cbs_amount: taxSummary.cbsAmount,
+            total_amount: taxSummary.ibsCbsTotalAmount,
+            added_to_total: taxSummary.ibsCbsAddedToTotal,
+          },
+          recipient_location: {
+            city: recipientMode === 'linked' ? overrideRecipientCity.trim() : manualRecipientCity.trim(),
+            state: (recipientMode === 'linked' ? overrideRecipientState : manualRecipientState).trim().toUpperCase(),
+          },
+          ibs_cbs_dest: overrideIndDest === '1' ? ibsCbsDest : null,
+          intermediary: hasIntermediary ? intermediaryData : null,
+        },
+        error_message: null,
+        cancellation_reason: null,
+        cancelled_at: null,
+        created_at: nowIso,
+      };
+      await downloadDanfsePdf(previewDraft, selectedPattern, { isDraft: true });
+      addToast('success', 'Prévia em PDF baixada', 'Espelho de rascunho gerado sem valor fiscal para validação do tomador.');
+    } catch (err: any) {
+      addToast('error', 'Erro ao gerar prévia PDF', err?.message || 'Não foi possível gerar o PDF de rascunho.');
     } finally {
       setLoadingDanfseId(null);
     }
@@ -2594,56 +2853,151 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                           </span>
                         </div>
 
+                        {/* Faixa Resumo Minimalista: Local do Fornecimento e Incidência do ISSQN */}
+                        <NfseIssLocationsBar
+                          contextKey={`${selectedPattern.id}:${selectedService?.id || ''}:${editingDraftId || 'new'}`}
+                          supplyCountryCode={overrideSupplyCountryCode}
+                          supply={{
+                            city: overrideSupplyCity,
+                            state: overrideSupplyState,
+                            ibge: overrideSupplyIbge,
+                          }}
+                          incidence={{
+                            city: overrideIncidenceCity,
+                            state: overrideIncidenceState,
+                            ibge: overrideIncidenceIbge,
+                          }}
+                          emitterLocation={{
+                            city: selectedPattern.emitter_city || '',
+                            state: selectedPattern.emitter_state || '',
+                            ibge: selectedPattern.emitter_ibge_code || '',
+                          }}
+                          recipientLocation={
+                            recipientMode === 'linked' && selectedRecipient
+                              ? {
+                                  city: overrideRecipientCity || selectedRecipient.city || '',
+                                  state: overrideRecipientState || selectedRecipient.state || '',
+                                  ibge: selectedRecipient.ibge_code || '',
+                                }
+                              : manualRecipientCity || manualRecipientIbge
+                                ? {
+                                    city: manualRecipientCity,
+                                    state: manualRecipientState,
+                                    ibge: manualRecipientIbge,
+                                  }
+                                : null
+                          }
+                          onChangeSupplyCountryCode={(code) => setOverrideSupplyCountryCode(code || 'BR')}
+                          onChangeSupply={({ city, state, ibge }) => {
+                            setOverrideSupplyCity(city);
+                            setOverrideSupplyState(state);
+                            setOverrideSupplyIbge(ibge);
+                          }}
+                          onChangeIncidence={({ city, state, ibge }) => {
+                            setOverrideIncidenceCity(city);
+                            setOverrideIncidenceState(state);
+                            setOverrideIncidenceIbge(ibge);
+                          }}
+                        />
+
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
-                          <div className="lg:col-span-5">
+                          <div className="lg:col-span-8">
                             <Select
                               label="Natureza Operação ISSQN"
                               value={overrideNature}
-                              onChange={(e) => setOverrideNature(e.target.value as NfseOperationNature)}
+                              onChange={(e) => {
+                                const nextNature = e.target.value as NfseOperationNature;
+                                setOverrideNature(nextNature);
+                                if (nextNature === 'exportacao' && !overrideResultCountryCode) {
+                                  const suggested =
+                                    (recipientMode === 'manual'
+                                      ? manualRecipientCountryCode
+                                      : selectedRecipient?.foreign_country_code) ||
+                                    (overrideSupplyCountryCode && overrideSupplyCountryCode !== 'BR'
+                                      ? overrideSupplyCountryCode
+                                      : '');
+                                  if (suggested) setOverrideResultCountryCode(suggested.trim().toUpperCase().slice(0, 2));
+                                }
+                              }}
                               options={ISSQN_NATURE_OPTIONS}
                               className="glass-chat-field"
                             />
                           </div>
-                          <div className="lg:col-span-3">
+                          <div className="lg:col-span-4">
                             <div className="h-10 flex items-center justify-between px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 glass-chat-item">
                               <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">ISS Retido</span>
-                              <Toggle checked={overrideIssRetained} onChange={setOverrideIssRetained} />
-                            </div>
-                          </div>
-                          <div className="lg:col-span-4 grid grid-cols-12 gap-2">
-                            <div className="col-span-6">
-                              <Input
-                                label="Município Prestação"
-                                value={overrideSupplyCity}
-                                onChange={(e) => setOverrideSupplyCity(e.target.value)}
-                                placeholder="Município"
-                                className="glass-chat-field"
-                              />
-                            </div>
-                            <div className="col-span-2">
-                              <Input
-                                label="UF"
-                                value={overrideSupplyState}
-                                onChange={(e) => setOverrideSupplyState(e.target.value.toUpperCase().slice(0, 2))}
-                                placeholder="SP"
-                                className="glass-chat-field"
-                              />
-                            </div>
-                            <div className="col-span-4">
-                              <Input
-                                label="IBGE (7 díg.)"
-                                value={overrideSupplyIbge}
-                                onChange={(e) => setOverrideSupplyIbge(e.target.value.replace(/\D/g, '').slice(0, 7))}
-                                placeholder="3550308"
-                                className="glass-chat-field font-mono"
+                              <Toggle
+                                checked={overrideIssRetained}
+                                onChange={(checked) => {
+                                  setOverrideIssRetained(checked);
+                                  setOverrideIssBase(null);
+                                }}
                               />
                             </div>
                           </div>
                         </div>
 
+                        {overrideNature === 'exportacao' && (
+                          (overrideSupplyCountryCode || 'BR').trim().toUpperCase() === 'BR' ? (
+                            <div className="p-3 rounded-xl border border-indigo-200/80 dark:border-indigo-500/30 bg-indigo-50/50 dark:bg-indigo-500/10 space-y-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5">
+                                  <Globe size={13} className="text-indigo-600 dark:text-indigo-400 shrink-0" />
+                                  <span className="text-[11px] font-semibold text-indigo-800 dark:text-indigo-300">
+                                    País do Resultado do Serviço (cPaisResult) *
+                                  </span>
+                                </div>
+                                {!overrideResultCountryCode && (
+                                  <Tooltip
+                                    content="Obrigatório na Sefin Nacional (E0590) para Exportação de Serviço com fornecimento no Brasil (tribISSQN = 3). Se vazio, o sistema tentará usar o país do tomador estrangeiro."
+                                    position="top"
+                                  >
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 cursor-help">
+                                      <AlertTriangle size={10} />
+                                      Obrigatório (E0590)
+                                    </span>
+                                  </Tooltip>
+                                )}
+                              </div>
+                              <SearchableSelect
+                                value={overrideResultCountryCode}
+                                onChange={(val) =>
+                                  setOverrideResultCountryCode((val || '').trim().toUpperCase().slice(0, 2))
+                                }
+                                options={NFSE_COUNTRY_SELECT_OPTIONS}
+                                placeholder="Selecione o país onde ocorreu o resultado do serviço (ISO-2)..."
+                                className="glass-chat-field"
+                              />
+                            </div>
+                          ) : (
+                            <div className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-800/40 flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-400">
+                              <Globe size={13} className="text-indigo-500 dark:text-indigo-400 shrink-0" />
+                              <span>
+                                <strong className="text-slate-700 dark:text-slate-200">cPaisResult omitido automaticamente:</strong> com fornecimento no exterior (<code className="font-mono text-[10px]">&lt;cPaisPrestacao&gt;</code>), a Sefin proíbe enviar <code className="font-mono text-[10px]">&lt;cPaisResult&gt;</code> (regra E0591).
+                              </span>
+                            </div>
+                          )
+                        )}
+
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
                           <NfseNumericInput
                             label="Base ISSQN (R$)"
+                            labelAction={
+                              !taxSummary.issBaseApplicable ? (
+                                <Tooltip
+                                  content={
+                                    overrideNature !== 'tributavel'
+                                      ? 'Operação não tributável pelo ISSQN: base mantida zerada.'
+                                      : 'Simples Nacional no DAS / MEI sem retenção de ISS: conforme padrão da Sefin Nacional, a base e o destaque de ISSQN ficam zerados na nota.'
+                                  }
+                                  position="top"
+                                >
+                                  <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-700/80 text-slate-600 dark:text-slate-300 cursor-help">
+                                    {overrideNature !== 'tributavel' ? 'Não trib.' : 'No DAS'}
+                                  </span>
+                                </Tooltip>
+                              ) : undefined
+                            }
                             prefix="R$"
                             value={taxSummary.issBase}
                             onChange={(val) => setOverrideIssBase(val ?? 0)}
@@ -2874,7 +3228,19 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                             cTribNac={selectedService?.national_code}
                             nbsCode={selectedService?.nbs_code}
                             value={overrideIbsCbsCst}
-                            onChange={(val) => setOverrideIbsCbsCst(val)}
+                            onChange={(val) => {
+                              setOverrideIbsCbsCst(val);
+                              if (isIndOpDisallowedForCst(val)) {
+                                setOverrideIbsCbsIndop('');
+                              } else if (!overrideIbsCbsIndop) {
+                                const suggested = getSuggestedIndOpForService(
+                                  selectedService?.national_code,
+                                  selectedService?.nbs_code,
+                                  val
+                                );
+                                if (suggested) setOverrideIbsCbsIndop(suggested);
+                              }
+                            }}
                             placeholder="Ex.: 000 / 200"
                           />
                           <NfseCClassTribPicker
@@ -2883,10 +3249,25 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                             nbsCode={selectedService?.nbs_code}
                             cst={overrideIbsCbsCst}
                             value={overrideIbsCbsCclasstrib}
-                            onChange={(val) => setOverrideIbsCbsCclasstrib(val)}
+                            onChange={(val) => {
+                              setOverrideIbsCbsCclasstrib(val);
+                              if (isIndOpDisallowedForCst(val)) {
+                                setOverrideIbsCbsIndop('');
+                              }
+                            }}
                             onSelectCClassTrib={(item: NfseCClassTribItem) => {
                               setOverrideIbsCbsCclasstrib(item.code);
                               setOverrideIbsCbsCst(item.cst);
+                              if (isIndOpDisallowedForCst(item.cst)) {
+                                setOverrideIbsCbsIndop('');
+                              } else if (!overrideIbsCbsIndop) {
+                                const suggested = getSuggestedIndOpForService(
+                                  selectedService?.national_code,
+                                  selectedService?.nbs_code,
+                                  item.cst
+                                );
+                                if (suggested) setOverrideIbsCbsIndop(suggested);
+                              }
                             }}
                             placeholder="Ex.: 200051"
                           />
@@ -2894,6 +3275,7 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                             label="Indicador Oper. (cIndOp)"
                             cTribNac={selectedService?.national_code}
                             nbsCode={selectedService?.nbs_code}
+                            cstCode={overrideIbsCbsCst || overrideIbsCbsCclasstrib}
                             value={overrideIbsCbsIndop}
                             onChange={(val) => setOverrideIbsCbsIndop(val)}
                             placeholder="Ex.: 100301"
@@ -3129,6 +3511,22 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                         className="w-10 h-10 rounded-xl inline-flex items-center justify-center bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-500/30 hover:bg-rose-100 dark:hover:bg-rose-500/25 hover:text-rose-700 dark:hover:text-rose-300 transition-colors cursor-pointer disabled:opacity-50"
                       >
                         <X size={17} />
+                      </button>
+                    </Tooltip>
+
+                    <Tooltip content="Baixar prévia / rascunho em PDF (para validação do tomador)" position="top">
+                      <button
+                        type="button"
+                        disabled={isSubmitting || loadingDanfseId === 'form-preview'}
+                        onClick={() => void handleDownloadFormDraftPdf()}
+                        aria-label="Baixar prévia em PDF"
+                        className="w-10 h-10 rounded-xl inline-flex items-center justify-center bg-sky-50 dark:bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-200 dark:border-sky-500/30 hover:bg-sky-100 dark:hover:bg-sky-500/25 hover:text-sky-700 dark:hover:text-sky-300 transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        {loadingDanfseId === 'form-preview' ? (
+                          <Loader2 size={16} className="animate-spin" />
+                        ) : (
+                          <FileDown size={17} />
+                        )}
                       </button>
                     </Tooltip>
 
@@ -3699,26 +4097,107 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                 ) : (
                   filteredInvoices.map((inv) => {
                   const statusCfg = STATUS_BADGE_MAP[inv.status] || STATUS_BADGE_MAP.rascunho;
+                  const invPattern = patterns.find((p) => p.id === inv.pattern_id);
+                  const invClient = clients.find((c) => c.id === inv.client_id);
+                  const emitterCity = invPattern?.emitter_city || invClient?.city || '';
+                  const emitterState = invPattern?.emitter_state || invClient?.state || '';
+                  const emitterCityUf = [emitterCity, emitterState].filter(Boolean).join('/');
+
+                  const linkedRec = inv.recipient_id
+                    ? invPattern?.recipients.find((r) => r.id === inv.recipient_id)
+                    : undefined;
+                  const manualRec = inv.payload_snapshot?.manual_recipient;
+                  const recCity = linkedRec?.city || manualRec?.city || '';
+                  const recState = linkedRec?.state || manualRec?.state || '';
+                  const recForeignCountry = linkedRec?.foreign_country || manualRec?.foreign_country || '';
+                  const recIsForeign =
+                    linkedRec?.document_type === 'NIF' ||
+                    manualRec?.document_type === 'NIF' ||
+                    Boolean(recForeignCountry);
+                  const recipientCityUf = recIsForeign
+                    ? [recCity, recForeignCountry].filter(Boolean).join(' - ')
+                    : [recCity, recState].filter(Boolean).join('/');
+
+                  const formattedNfseNum = inv.nfse_number
+                    ? /^\d+$/.test(String(inv.nfse_number).trim())
+                      ? String(inv.nfse_number).trim().padStart(6, '0')
+                      : String(inv.nfse_number).trim()
+                    : null;
+
+                  const rawRowInterm =
+                    inv.payload_snapshot?.intermediary ||
+                    (linkedRec?.has_intermediary ? linkedRec.intermediary_data : null) ||
+                    (invPattern?.has_intermediary ? invPattern.intermediary_data : null);
+                  const rowIntermediary =
+                    rawRowInterm && String(rawRowInterm.legal_name || '').trim()
+                      ? normalizeNfsePartyInfo(rawRowInterm)
+                      : null;
+
                   return (
                     <tr
                       key={inv.id}
                       className="group relative bg-white dark:bg-slate-900 hover:bg-slate-50/90 dark:hover:bg-slate-800/80 glass-table-row transition-all shadow-[0_1px_3px_rgba(0,0,0,0.02)] dark:shadow-none hover:shadow-sm"
                     >
-                      <td className="px-4 py-3.5 whitespace-nowrap font-mono rounded-l-xl border-y border-l border-slate-200/80 dark:border-slate-800/80 group-hover:border-slate-300 dark:group-hover:border-slate-700/80 transition-colors">
-                        <div className="font-bold text-slate-800 dark:text-slate-100">
-                          {inv.nfse_number ? `#${inv.nfse_number}` : 'Rascunho'}
+                      <td className="px-4 py-3.5 whitespace-nowrap rounded-l-xl border-y border-l border-slate-200/80 dark:border-slate-800/80 group-hover:border-slate-300 dark:group-hover:border-slate-700/80 transition-colors">
+                        <div>
+                          {formattedNfseNum ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50/90 dark:bg-indigo-500/15 border border-indigo-200/80 dark:border-indigo-500/30 text-indigo-700 dark:text-indigo-300 font-mono text-xs font-bold tracking-wider tabular-nums">
+                              <span className="text-[10px] font-semibold opacity-60">Nº</span>
+                              {formattedNfseNum}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-[11px] font-semibold">
+                              Rascunho
+                            </span>
+                          )}
                         </div>
-                        <div className="text-[10px] text-slate-400">
+                        <div className="text-[10px] font-mono text-slate-400 mt-1">
                           DPS {inv.dps_series}/{inv.dps_number ?? '-'} • {inv.environment === 'producao' ? 'PROD' : 'HOM'}
                         </div>
                       </td>
-                      <td className="px-4 py-3.5 max-w-[200px] border-y border-slate-200/80 dark:border-slate-800/80 group-hover:border-slate-300 dark:group-hover:border-slate-700/80 transition-colors">
+                      <td className="px-4 py-3.5 max-w-[220px] border-y border-slate-200/80 dark:border-slate-800/80 group-hover:border-slate-300 dark:group-hover:border-slate-700/80 transition-colors">
                         <div className="font-semibold text-slate-800 dark:text-slate-100 truncate">{inv.emitter_name}</div>
                         <div className="text-[11px] font-mono text-slate-400">{formatCpfCnpjDisplay(inv.emitter_cnpj)}</div>
+                        {emitterCityUf && (
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400 flex items-center gap-1 mt-0.5 truncate">
+                            <MapPin size={10} className="shrink-0 text-slate-400 dark:text-slate-500" />
+                            <span className="truncate">{emitterCityUf}</span>
+                          </div>
+                        )}
                       </td>
-                      <td className="px-4 py-3.5 max-w-[200px] border-y border-slate-200/80 dark:border-slate-800/80 group-hover:border-slate-300 dark:group-hover:border-slate-700/80 transition-colors">
+                      <td className="px-4 py-3.5 max-w-[220px] border-y border-slate-200/80 dark:border-slate-800/80 group-hover:border-slate-300 dark:group-hover:border-slate-700/80 transition-colors">
                         <div className="font-semibold text-slate-800 dark:text-slate-100 truncate">{inv.recipient_name}</div>
                         <div className="text-[11px] font-mono text-slate-400">{formatCpfCnpjDisplay(inv.recipient_document)}</div>
+                        {recipientCityUf && (
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400 flex items-center gap-1 mt-0.5 truncate">
+                            <MapPin size={10} className="shrink-0 text-slate-400 dark:text-slate-500" />
+                            <span className="truncate">{recipientCityUf}</span>
+                          </div>
+                        )}
+                        {rowIntermediary && (
+                          <div className="mt-1">
+                            <Tooltip
+                              content={`Intermediário: ${rowIntermediary.legal_name} — clique para ver os detalhes`}
+                              position="top"
+                            >
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setIntermediaryPreview({
+                                    invoiceNumberLabel: formattedNfseNum
+                                      ? `NFS-e nº ${formattedNfseNum}`
+                                      : `DPS ${inv.dps_series}/${inv.dps_number ?? '-'}`,
+                                    party: rowIntermediary,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-violet-50 dark:bg-violet-500/15 border border-violet-200/80 dark:border-violet-500/30 text-violet-700 dark:text-violet-300 text-[10px] font-semibold hover:bg-violet-100 dark:hover:bg-violet-500/25 transition-colors cursor-pointer"
+                              >
+                                <Users size={10} className="shrink-0" />
+                                <span>Intermediário</span>
+                              </button>
+                            </Tooltip>
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3.5 whitespace-nowrap text-slate-600 dark:text-slate-300 border-y border-slate-200/80 dark:border-slate-800/80 group-hover:border-slate-300 dark:group-hover:border-slate-700/80 transition-colors">
                         <div>{inv.competence}</div>
@@ -3747,126 +4226,20 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                         )}
                       </td>
                       <td className="px-4 py-3.5 whitespace-nowrap text-right rounded-r-xl border-y border-r border-slate-200/80 dark:border-slate-800/80 group-hover:border-slate-300 dark:group-hover:border-slate-700/80 transition-colors">
-                        <div className="inline-flex items-center gap-1">
-                          {inv.status === 'rascunho' && (
-                            <Tooltip content={transmittingInvoiceId === inv.id ? 'Enviando NFS-e...' : 'Enviar NFS-e'} position="top">
-                              <button
-                                type="button"
-                                disabled={Boolean(transmittingInvoiceId)}
-                                onClick={() => void handleQuickTransmitInvoice(inv)}
-                                className="p-1.5 rounded-lg text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-500/15 disabled:opacity-50 transition-colors cursor-pointer"
-                              >
-                                {transmittingInvoiceId === inv.id ? (
-                                  <Loader2 size={15} className="animate-spin" />
-                                ) : (
-                                  <Send size={15} />
-                                )}
-                              </button>
-                            </Tooltip>
-                          )}
-                          {inv.status === 'rejeitada' && (
-                            <Tooltip content={transmittingInvoiceId === inv.id ? 'Reenviando NFS-e...' : 'Reenviar NFS-e'} position="top">
-                              <button
-                                type="button"
-                                disabled={Boolean(transmittingInvoiceId)}
-                                onClick={() => void handleQuickTransmitInvoice(inv)}
-                                className="p-1.5 rounded-lg text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-500/15 disabled:opacity-50 transition-colors cursor-pointer"
-                              >
-                                {transmittingInvoiceId === inv.id ? (
-                                  <Loader2 size={15} className="animate-spin" />
-                                ) : (
-                                  <RefreshCw size={15} />
-                                )}
-                              </button>
-                            </Tooltip>
-                          )}
-                          <Tooltip content="Visualizar Espelho" position="top">
-                            <button
-                              type="button"
-                              onClick={() => setPreviewInvoice(inv)}
-                              className="p-1.5 rounded-lg text-slate-500 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                            >
-                              <Eye size={15} />
-                            </button>
-                          </Tooltip>
-                          {(inv.danfse_pdf_path || inv.access_key) && (
-                            <Tooltip content="Visualizar / Baixar DANFSe (PDF Oficial)" position="top">
-                              <button
-                                type="button"
-                                disabled={loadingDanfseId === inv.id}
-                                onClick={() => handleOpenDanfsePdf(inv)}
-                                className="p-1.5 rounded-lg text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 disabled:opacity-50 transition-colors cursor-pointer"
-                              >
-                                <FileDown size={15} />
-                              </button>
-                            </Tooltip>
-                          )}
-                          {(inv.xml_nfse_path || inv.xml_dps_path) && (
-                            <Tooltip content={inv.xml_nfse_path ? 'Baixar XML NFS-e' : 'Baixar XML DPS'} position="top">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleOpenStoredFile(
-                                    (inv.xml_nfse_path || inv.xml_dps_path)!,
-                                    inv.xml_nfse_path ? 'XML NFS-e' : 'XML DPS',
-                                    buildNfseDownloadFileName({
-                                      prefix: inv.xml_nfse_path ? 'NFSe' : 'DPS',
-                                      invoiceNumber: inv.nfse_number || inv.dps_number || 'rascunho',
-                                      recipientName: inv.recipient_name,
-                                      extension: 'xml',
-                                    })
-                                  )
-                                }
-                                className="p-1.5 rounded-lg text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-500/10 transition-colors cursor-pointer"
-                              >
-                                <FileCode size={15} />
-                              </button>
-                            </Tooltip>
-                          )}
-                          {(inv.status === 'rascunho' || inv.status === 'rejeitada') && (
-                            <Tooltip content={inv.status === 'rejeitada' ? 'Corrigir e retransmitir' : 'Editar rascunho'} position="top">
-                              <button
-                                type="button"
-                                onClick={() => populateFormFromInvoice(inv, 'edit_draft')}
-                                className="p-1.5 rounded-lg text-slate-500 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                              >
-                                <Pencil size={15} />
-                              </button>
-                            </Tooltip>
-                          )}
-                          <Tooltip content="Clonar para nova nota" position="top">
-                            <button
-                              type="button"
-                              onClick={() => populateFormFromInvoice(inv, 'clone')}
-                              className="p-1.5 rounded-lg text-slate-500 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                            >
-                              <Copy size={15} />
-                            </button>
-                          </Tooltip>
-                          {inv.status === 'rascunho' ? (
-                            <Tooltip content="Excluir rascunho" position="top">
-                              <button
-                                type="button"
-                                onClick={() => setDeleteDraftTarget(inv)}
-                                className="p-1.5 rounded-lg text-slate-500 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors cursor-pointer"
-                              >
-                                <Trash2 size={15} />
-                              </button>
-                            </Tooltip>
-                          ) : (
-                            inv.status !== 'cancelada' && (
-                              <Tooltip content="Cancelar nota" position="top">
-                                <button
-                                  type="button"
-                                  onClick={() => setCancelTarget(inv)}
-                                  className="p-1.5 rounded-lg text-slate-500 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors cursor-pointer"
-                                >
-                                  <XCircle size={15} />
-                                </button>
-                              </Tooltip>
-                            )
-                          )}
-                        </div>
+                        <NfseInvoiceActionMenu
+                          invoice={inv}
+                          isTransmitting={transmittingInvoiceId === inv.id}
+                          isAnyTransmitting={Boolean(transmittingInvoiceId)}
+                          isLoadingPdf={loadingDanfseId === inv.id}
+                          onQuickTransmit={(item) => void handleQuickTransmitInvoice(item)}
+                          onPreview={setPreviewInvoice}
+                          onDownloadPdf={(item) => void handleOpenDanfsePdf(item)}
+                          onDownloadXml={(path, label, fileName) => void handleOpenStoredFile(path, label, fileName)}
+                          onEditDraft={(item) => populateFormFromInvoice(item, 'edit_draft')}
+                          onClone={(item) => populateFormFromInvoice(item, 'clone')}
+                          onDeleteDraft={setDeleteDraftTarget}
+                          onCancelInvoice={setCancelTarget}
+                        />
                       </td>
                     </tr>
                   );
@@ -3887,13 +4260,16 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
         backdropClassName="bg-slate-950/15 dark:bg-slate-950/35 backdrop-blur-sm"
         footerClassName="glass-card-inset"
         title={
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 glass-control-pill">
-              <Building2 size={18} />
+          <div className="flex items-center gap-3">
+            <div className="p-2 bg-slate-50 dark:bg-slate-800/50 glass-control-pill border border-slate-100 dark:border-slate-700/50 rounded-lg flex-shrink-0 shadow-sm">
+              <Building2 size={18} className="text-slate-500 dark:text-slate-400" />
             </div>
-            <div>
-              <span className="block leading-tight">Emitir Nova NFS-e</span>
-              <span className="block text-[11px] font-normal text-slate-500 dark:text-slate-400 mt-0.5">
+            <div className="flex flex-col">
+              <h1 className="text-xs sm:text-sm font-black text-slate-500 dark:text-slate-400 tracking-[0.3em] uppercase leading-none">
+                Emitir Nova NFS-e
+              </h1>
+              <div className="h-0.5 w-6 bg-indigo-500/30 dark:bg-indigo-400/20 mt-1.5 rounded-full" />
+              <span className="text-[11px] text-slate-400 dark:text-slate-400 font-medium mt-1 tracking-tight">
                 Selecione e confira o Prestador (Emitente) antes de iniciar
               </span>
             </div>
@@ -4178,7 +4554,26 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
         size="lg"
         backdropClassName="bg-slate-950/15 dark:bg-slate-950/35 backdrop-blur-sm"
         footerClassName="glass-card-inset"
-        title="Espelho da NFS-e"
+        title={
+          <div className="flex items-center gap-3">
+            <div className="p-2 bg-slate-50 dark:bg-slate-800/50 glass-control-pill border border-slate-100 dark:border-slate-700/50 rounded-lg flex-shrink-0 shadow-sm">
+              <FileText size={18} className="text-slate-500 dark:text-slate-400" />
+            </div>
+            <div className="flex flex-col">
+              <h1 className="text-xs sm:text-sm font-black text-slate-500 dark:text-slate-400 tracking-[0.3em] uppercase leading-none">
+                Espelho da NFS-e
+              </h1>
+              <div className="h-0.5 w-6 bg-indigo-500/30 dark:bg-indigo-400/20 mt-1.5 rounded-full" />
+              <span className="text-[11px] text-slate-400 dark:text-slate-400 font-medium mt-1 tracking-tight">
+                {previewInvoice
+                  ? previewInvoice.nfse_number
+                    ? `NFS-e nº ${/^\d+$/.test(String(previewInvoice.nfse_number).trim()) ? String(previewInvoice.nfse_number).trim().padStart(6, '0') : previewInvoice.nfse_number} • Competência ${previewInvoice.competence}`
+                    : `Rascunho • DPS ${previewInvoice.dps_series}/${previewInvoice.dps_number ?? '-'} • Competência ${previewInvoice.competence}`
+                  : 'Conferência completa de dados fiscais, tributos e retorno da Sefin Nacional.'}
+              </span>
+            </div>
+          </div>
+        }
         footer={
           <div className="flex justify-end w-full">
             <div className="flex flex-wrap items-center justify-end gap-2 w-full">
@@ -4202,15 +4597,27 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                   {previewInvoice.xml_nfse_path ? 'Baixar XML NFS-e' : 'Baixar XML DPS'}
                 </Button>
               )}
-              {previewInvoice && (previewInvoice.danfse_pdf_path || previewInvoice.access_key) && (
-                <Button
-                  variant="primary"
-                  loading={loadingDanfseId === previewInvoice.id}
-                  icon={<FileDown size={14} />}
-                  onClick={() => handleOpenDanfsePdf(previewInvoice)}
-                >
-                  Visualizar DANFSe (PDF)
-                </Button>
+              {previewInvoice && (
+                (previewInvoice.danfse_pdf_path || previewInvoice.access_key) ? (
+                  <Button
+                    variant="primary"
+                    loading={loadingDanfseId === previewInvoice.id}
+                    icon={<FileDown size={14} />}
+                    onClick={() => handleOpenDanfsePdf(previewInvoice)}
+                  >
+                    Baixar DANFSe (PDF)
+                  </Button>
+                ) : (
+                  <Button
+                    variant="secondary"
+                    loading={loadingDanfseId === previewInvoice.id}
+                    icon={<FileDown size={14} />}
+                    onClick={() => handleOpenDanfsePdf(previewInvoice)}
+                    className="!bg-amber-50 dark:!bg-amber-500/15 !text-amber-700 dark:!text-amber-300 !border-amber-200 dark:!border-amber-500/35 hover:!bg-amber-100 dark:hover:!bg-amber-500/25"
+                  >
+                    Baixar Rascunho (PDF)
+                  </Button>
+                )
               )}
               <Button variant="secondary" onClick={() => setPreviewInvoice(null)}>
                 Fechar
@@ -4362,9 +4769,38 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
 
             {(previewInvoice.error_message || previewInvoice.sefin_response_raw?.erros) && (
               <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300 space-y-1.5">
-                <div className="flex items-center gap-1.5 font-bold">
-                  <AlertTriangle size={14} />
-                  <span>Retorno / Rejeição da Sefin Nacional</span>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-bold">
+                    <AlertTriangle size={14} />
+                    <span>Retorno / Rejeição da Sefin Nacional</span>
+                  </div>
+                  <Tooltip content="Copiar texto da rejeição" position="top">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const rawErrors = previewInvoice.sefin_response_raw?.erros;
+                        const textToCopy =
+                          Array.isArray(rawErrors) && rawErrors.length > 0
+                            ? rawErrors
+                                .map((errItem: any) => {
+                                  const code = errItem.Codigo || errItem.codigo || 'ERR';
+                                  const desc = errItem.Descricao || errItem.descricao || '';
+                                  const comp = errItem.Complemento || errItem.complemento || '';
+                                  return comp ? `${code}: ${desc} (${comp})` : `${code}: ${desc}`;
+                                })
+                                .join('\n')
+                            : String(previewInvoice.error_message || '');
+                        if (textToCopy) {
+                          navigator.clipboard?.writeText(textToCopy);
+                          addToast('success', 'Rejeição copiada', 'Texto copiado para a área de transferência.');
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/80 dark:bg-rose-500/20 border border-rose-200/80 dark:border-rose-500/35 text-[10px] font-semibold text-rose-700 dark:text-rose-200 hover:bg-rose-100 dark:hover:bg-rose-500/30 transition-colors cursor-pointer shrink-0"
+                    >
+                      <Copy size={11} />
+                      Copiar
+                    </button>
+                  </Tooltip>
                 </div>
                 {Array.isArray(previewInvoice.sefin_response_raw?.erros) && previewInvoice.sefin_response_raw.erros.length > 0 ? (
                   <ul className="space-y-1 list-disc list-inside">
@@ -4392,6 +4828,105 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
               </div>
             )}
           </div>
+          );
+        })()}
+      </Modal>
+
+      {/* MODAL DE DETALHES DO INTERMEDIÁRIO */}
+      <Modal
+        isOpen={Boolean(intermediaryPreview)}
+        onClose={() => setIntermediaryPreview(null)}
+        size="md"
+        backdropClassName="bg-slate-950/15 dark:bg-slate-950/35 backdrop-blur-sm"
+        footerClassName="glass-card-inset"
+        title={
+          <div className="flex items-center gap-3">
+            <div className="p-2 bg-slate-50 dark:bg-slate-800/50 glass-control-pill border border-slate-100 dark:border-slate-700/50 rounded-lg flex-shrink-0 shadow-sm">
+              <Users size={18} className="text-slate-500 dark:text-slate-400" />
+            </div>
+            <div className="flex flex-col">
+              <h1 className="text-xs sm:text-sm font-black text-slate-500 dark:text-slate-400 tracking-[0.3em] uppercase leading-none">
+                Intermediário do Serviço
+              </h1>
+              <div className="h-0.5 w-6 bg-indigo-500/30 dark:bg-indigo-400/20 mt-1.5 rounded-full" />
+              <span className="text-[11px] text-slate-400 dark:text-slate-400 font-medium mt-1 tracking-tight">
+                {intermediaryPreview?.invoiceNumberLabel || 'Dados cadastrados para a emissão'}
+              </span>
+            </div>
+          </div>
+        }
+        footer={
+          <div className="flex justify-end w-full">
+            <Button variant="secondary" onClick={() => setIntermediaryPreview(null)}>
+              Fechar
+            </Button>
+          </div>
+        }
+      >
+        {intermediaryPreview && (() => {
+          const p = intermediaryPreview.party;
+          const isExt = p.location_scope === 'exterior';
+          const docLabel = isExt
+            ? p.inform_nif && p.nif
+              ? `NIF: ${p.nif}`
+              : `Sem NIF (${p.no_nif_reason === '2' ? 'Não exigência do NIF' : 'Dispensado do NIF'})`
+            : formatCpfCnpjDisplay(p.document_number);
+          const addressLine1 = [p.street, p.street_number, p.complement].filter(Boolean).join(', ');
+          const addressLine2 = isExt
+            ? [p.neighborhood, p.city, p.foreign_state_province, p.foreign_country, p.zip_code]
+                .filter(Boolean)
+                .join(' • ')
+            : [
+                p.neighborhood,
+                [p.city, p.state].filter(Boolean).join('/'),
+                p.zip_code ? `CEP ${formatCepDisplay(p.zip_code)}` : '',
+              ]
+                .filter(Boolean)
+                .join(' • ');
+
+          return (
+            <div className="space-y-3 text-xs">
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80 glass-card-inset space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-violet-600 dark:text-violet-400">
+                    Identificação
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300">
+                    {isExt ? <Globe size={10} /> : <MapPin size={10} />}
+                    {isExt ? 'Exterior' : 'Brasil'}
+                  </span>
+                </div>
+                <p className="text-sm font-bold text-slate-900 dark:text-white">{p.legal_name}</p>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-slate-500 dark:text-slate-300">
+                  {docLabel && <span>{docLabel}</span>}
+                  {!isExt && p.municipal_registration && <span>IM: {p.municipal_registration}</span>}
+                </div>
+              </div>
+
+              {(addressLine1 || addressLine2) && (
+                <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 glass-chat-item space-y-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
+                    <MapPin size={11} />
+                    Endereço
+                  </span>
+                  {addressLine1 && <p className="text-slate-800 dark:text-slate-100 font-medium">{addressLine1}</p>}
+                  {addressLine2 && <p className="text-slate-500 dark:text-slate-400">{addressLine2}</p>}
+                </div>
+              )}
+
+              {(p.phone || p.email) && (
+                <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 glass-chat-item grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Telefone</span>
+                    <span className="text-slate-700 dark:text-slate-200 font-mono">{p.phone || '-'}</span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">E-mail</span>
+                    <span className="text-slate-700 dark:text-slate-200 break-all">{p.email || '-'}</span>
+                  </div>
+                </div>
+              )}
+            </div>
           );
         })()}
       </Modal>
@@ -4446,15 +4981,15 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
           />
         </div>
       </Modal>
-      {/* MODAL DE EXCLUSÃO DE RASCUNHO */}
+      {/* MODAL DE EXCLUSÃO DE RASCUNHO / DPS REJEITADA */}
       <ConfirmModal
         isOpen={Boolean(deleteDraftTarget)}
         onClose={() => setDeleteDraftTarget(null)}
         onConfirm={handleConfirmDeleteDraft}
         loading={isDeletingDraft}
-        title="Excluir Rascunho de NFS-e"
-        message={`Deseja excluir permanentemente o rascunho para "${deleteDraftTarget?.recipient_name || ''}" no valor de ${formatCurrencyBRL(deleteDraftTarget?.gross_amount || 0)}?`}
-        confirmText="Excluir Rascunho"
+        title={deleteDraftTarget?.status === 'rejeitada' ? 'Excluir DPS Rejeitada' : 'Excluir Rascunho de NFS-e'}
+        message={`Deseja excluir permanentemente ${deleteDraftTarget?.status === 'rejeitada' ? 'a DPS rejeitada' : 'o rascunho'} para "${deleteDraftTarget?.recipient_name || ''}" no valor de ${formatCurrencyBRL(deleteDraftTarget?.gross_amount || 0)}?`}
+        confirmText={deleteDraftTarget?.status === 'rejeitada' ? 'Excluir DPS' : 'Excluir Rascunho'}
         type="danger"
       />
     </div>

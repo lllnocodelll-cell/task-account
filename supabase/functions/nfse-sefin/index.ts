@@ -200,8 +200,8 @@ Deno.serve(async (req: Request) => {
     const body = await req.json();
     const { action, invoice_id: invoiceId, org_id: orgId } = body || {};
 
-    if (!invoiceId || !orgId) {
-      return jsonResponse({ ok: false, error: 'Parâmetros invoice_id e org_id são obrigatórios.' }, 400);
+    if (!orgId) {
+      return jsonResponse({ ok: false, error: 'Parâmetro org_id é obrigatório.' }, 400);
     }
 
     // Garante que o usuário pertence à organização informada
@@ -214,6 +214,163 @@ Deno.serve(async (req: Request) => {
     const userOrgId = profile?.org_id || profile?.id;
     if (!userOrgId || userOrgId !== orgId) {
       return jsonResponse({ ok: false, error: 'Acesso negado à organização informada.' }, 403);
+    }
+
+    // =====================================================
+    // AÇÃO 0: CONSULTAR PARÂMETROS MUNICIPAIS (cTribMun / ALÍQUOTAS NO ADN)
+    // =====================================================
+    if (action === 'municipal_params') {
+      const ibge = String(body.ibge_code || '').replace(/\D/g, '').slice(0, 7);
+      const cTribNacDigits = String(body.national_code || '').replace(/\D/g, '').slice(0, 6);
+      const patternIdParam = body.pattern_id ? String(body.pattern_id) : null;
+      const envKeyParam: 'homologacao' | 'producao' =
+        body.environment === 'homologacao' ? 'homologacao' : 'producao';
+
+      if (ibge.length !== 7) {
+        return jsonResponse({ ok: false, error: 'Informe um Código IBGE válido de 7 dígitos.' }, 400);
+      }
+
+      // Carrega padrão (se fornecido) para reutilizar o certificado A1 correspondente; caso contrário usa cert do escritório
+      let patternForCert: Record<string, any> = {
+        credential_mode: 'procuracao_escritorio',
+        client_id: null,
+        emitter_cnpj: null,
+      };
+      if (patternIdParam) {
+        const { data: patRow } = await adminClient
+          .from('nfse_patterns')
+          .select('*')
+          .eq('id', patternIdParam)
+          .eq('org_id', orgId)
+          .maybeSingle();
+        if (patRow) patternForCert = patRow;
+      }
+
+      const { pem } = await loadActiveCertificatePem({
+        adminClient,
+        orgId,
+        pattern: patternForCert,
+      });
+
+      const adnBase = ADN_ENDPOINTS[envKeyParam];
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const dotted6 =
+        cTribNacDigits.length === 6
+          ? `${cTribNacDigits.slice(0, 2)}.${cTribNacDigits.slice(2, 4)}.${cTribNacDigits.slice(4, 6)}`
+          : cTribNacDigits;
+
+      // Sonda o convênio do município + alíquotas para sufixos 000 e 001..010 no formato oficial XX.XX.XX.XXX
+      const suffixes = ['000', '001', '002', '003', '004', '005', '006', '007', '008', '009', '010'];
+      const probes: { name: string; suffix?: string; url: string }[] = [
+        { name: 'adn_convenio', url: `${adnBase}/parametrizacao/${ibge}/convenio` },
+      ];
+      if (cTribNacDigits.length === 6) {
+        suffixes.forEach((suf) => {
+          probes.push({
+            name: `adn_aliquota_${suf}`,
+            suffix: suf,
+            url: `${adnBase}/parametrizacao/${ibge}/${dotted6}.${suf}/${todayIso}/aliquota`,
+          });
+        });
+      }
+
+      const results = await Promise.all(
+        probes.map(async (probe) => {
+          try {
+            const resp = await mtlsRequest({
+              url: probe.url,
+              method: 'GET',
+              cert: pem.certChainPem,
+              key: pem.keyPem,
+              headers: { Accept: 'application/json' },
+              timeoutMs: 15000,
+            });
+            let parsed: any = null;
+            try {
+              parsed = resp.bodyText ? JSON.parse(resp.bodyText) : null;
+            } catch {
+              parsed = null;
+            }
+            return {
+              name: probe.name,
+              suffix: probe.suffix,
+              url: probe.url,
+              status: resp.status,
+              ok: resp.ok,
+              data: parsed,
+              rawPreview: resp.bodyText ? resp.bodyText.slice(0, 800) : '',
+            };
+          } catch (e: any) {
+            return {
+              name: probe.name,
+              suffix: probe.suffix,
+              url: probe.url,
+              status: 0,
+              ok: false,
+              data: null,
+              rawPreview: e?.message || 'Erro de rede',
+            };
+          }
+        })
+      );
+
+      // Extrai todos os cTribMun vigentes retornados pelo endpoint /aliquota (formato { aliquotas: { "17.19.01.001": [{ Incidencia, Aliq, DtIni, DtFim }] } })
+      const itemsMap = new Map<string, { code: string; description: string; rate?: number | null }>();
+      results.forEach((r) => {
+        if (!r.ok || !r.data || !r.data.aliquotas || typeof r.data.aliquotas !== 'object') return;
+        for (const [fullCode, entries] of Object.entries<any>(r.data.aliquotas)) {
+          const list = Array.isArray(entries) ? entries : [];
+          // Pega a entrada vigente (DtFim === null) ou a primeira disponível
+          const active = list.find((e: any) => !e?.DtFim) || list[0];
+          const suffix =
+            r.suffix ||
+            String(fullCode).replace(/\D/g, '').slice(-3) ||
+            '';
+          if (!suffix) continue;
+          const rateRaw = active?.Aliq ?? active?.aliq ?? active?.aliquota ?? null;
+          const rate =
+            rateRaw !== null && rateRaw !== undefined && !Number.isNaN(Number(rateRaw))
+              ? Number(rateRaw)
+              : null;
+          const incidencia = active?.Incidencia || active?.incidencia || '';
+          const dtIni = active?.DtIni ? String(active.DtIni).slice(0, 10) : '';
+          const codeValue = suffix === '000' ? '' : suffix;
+          const descParts = [
+            suffix === '000' ? 'Padrão do município (sem cTribMun)' : `Desdobramento municipal ${fullCode}`,
+            incidencia ? `Incidência: ${incidencia}` : '',
+            dtIni ? `Vigência: ${dtIni}` : '',
+          ].filter(Boolean);
+          itemsMap.set(suffix, {
+            code: codeValue,
+            description: descParts.join(' • '),
+            rate,
+          });
+        }
+      });
+
+      const convenioResult = results.find((r) => r.name === 'adn_convenio');
+
+      return jsonResponse({
+        ok: true,
+        environment: envKeyParam,
+        ibge_code: ibge,
+        national_code: cTribNacDigits,
+        convenio: convenioResult?.ok ? convenioResult.data?.parametrosConvenio || null : null,
+        items: Array.from(itemsMap.values()),
+        diagnostics: results
+          .filter((r) => r.name === 'adn_convenio' || r.ok)
+          .map((r) => ({
+            name: r.name,
+            url: r.url,
+            status: r.status,
+            ok: r.ok,
+            preview: r.rawPreview,
+          })),
+      });
+    }
+
+    if (!invoiceId) {
+      return jsonResponse({ ok: false, error: 'Parâmetro invoice_id é obrigatório.' }, 400);
     }
 
     // Carrega nota, padrão, serviço e tomador
