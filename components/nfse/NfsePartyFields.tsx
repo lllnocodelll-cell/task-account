@@ -4,6 +4,7 @@ import { Input, SearchableSelect, Select } from '../ui/Input';
 import { Button } from '../ui/Button';
 import { Tooltip } from '../ui/Tooltip';
 import { supabase } from '../../utils/supabaseClient';
+import { toTitleCase } from '../../utils/stringUtils';
 import { useToast } from '../../contexts/ToastContext';
 import {
   NfsePartyInfo,
@@ -62,16 +63,16 @@ export const NfsePartyFields: React.FC<NfsePartyFieldsProps> = ({
 
       patch({
         document_number: docDigits,
-        legal_name: data.razao_social || value.legal_name,
-        email: data.email || value.email,
+        legal_name: toTitleCase(String(data.razao_social || '').trim()) || value.legal_name,
+        email: data.email ? String(data.email).trim().toLowerCase() : value.email,
         phone: data.ddd_telefone_1 || value.phone,
         zip_code: data.cep ? String(data.cep).replace(/\D/g, '') : value.zip_code,
-        street: data.logradouro || value.street,
-        street_number: data.numero || value.street_number,
-        complement: data.complemento || value.complement,
-        neighborhood: data.bairro || value.neighborhood,
-        city: data.municipio || value.city,
-        state: data.uf || value.state,
+        street: toTitleCase(String(data.logradouro || '').trim()) || value.street,
+        street_number: data.numero ? String(data.numero).trim() : value.street_number,
+        complement: toTitleCase(String(data.complemento || '').trim()) || value.complement,
+        neighborhood: toTitleCase(String(data.bairro || '').trim()) || value.neighborhood,
+        city: toTitleCase(String(data.municipio || '').trim()) || value.city,
+        state: data.uf ? String(data.uf).trim().toUpperCase() : value.state,
         ibge_code: data.codigo_municipio_ibge ? String(data.codigo_municipio_ibge) : value.ibge_code,
       });
       addToast('success', 'CNPJ localizado', `Dados de ${entityLabel} preenchidos automaticamente.`);

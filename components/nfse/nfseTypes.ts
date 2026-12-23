@@ -188,10 +188,65 @@ export interface NfseServiceItem {
   sort_order: number;
 }
 
+export interface NfseRecipientLinkedService {
+  service_id: string;
+  default_amount: number | null;
+  default_due_day: number | null;
+  is_primary?: boolean;
+}
+
+export const normalizeRecipientLinkedServices = (
+  raw: unknown,
+  legacyServiceId?: string | null,
+  legacyAmount?: number | null,
+  legacyDueDay?: number | null
+): NfseRecipientLinkedService[] => {
+  const seen = new Set<string>();
+  const result: NfseRecipientLinkedService[] = [];
+
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (!item || typeof item !== 'object') continue;
+      const r = item as Record<string, any>;
+      const sid = String(r.service_id || '').trim();
+      if (!sid || seen.has(sid)) continue;
+      seen.add(sid);
+      result.push({
+        service_id: sid,
+        default_amount:
+          r.default_amount !== null && r.default_amount !== undefined && r.default_amount !== ''
+            ? Number(r.default_amount)
+            : null,
+        default_due_day:
+          r.default_due_day !== null && r.default_due_day !== undefined && r.default_due_day !== ''
+            ? Number(r.default_due_day)
+            : null,
+        is_primary: Boolean(r.is_primary),
+      });
+    }
+  }
+
+  if (result.length === 0 && legacyServiceId) {
+    result.push({
+      service_id: legacyServiceId,
+      default_amount: legacyAmount !== null && legacyAmount !== undefined ? Number(legacyAmount) : null,
+      default_due_day: legacyDueDay !== null && legacyDueDay !== undefined ? Number(legacyDueDay) : null,
+      is_primary: true,
+    });
+  }
+
+  if (result.length > 0 && !result.some((x) => x.is_primary)) {
+    result[0].is_primary = true;
+  }
+
+  return result;
+};
+
 export interface NfseRecipient {
   id: string;
   pattern_id?: string;
   linked_service_id: string | null;
+  linked_services?: NfseRecipientLinkedService[];
   document_type: NfseDocumentType;
   document_number: string;
   legal_name: string;

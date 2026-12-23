@@ -35,6 +35,7 @@ import { Toggle } from '../ui/Toggle';
 import { Tooltip } from '../ui/Tooltip';
 import { TAX_REGIME_LABELS } from '../../types';
 import { supabase } from '../../utils/supabaseClient';
+import { toTitleCase } from '../../utils/stringUtils';
 import { readA1Certificate } from '../../utils/certificateUtils';
 import { useToast } from '../../contexts/ToastContext';
 import { NfseNumericInput } from './NfseNumericInput';
@@ -73,8 +74,10 @@ import {
   NfseClientOption,
   NfsePattern,
   NfseRecipient,
+  NfseRecipientLinkedService,
   NfseServiceItem,
   NO_NIF_REASON_OPTIONS,
+  normalizeRecipientLinkedServices,
   PIS_COFINS_CSLL_OPTIONS,
   PIS_COFINS_CST_OPTIONS,
   PisCofinsCsllRetentionType,
@@ -101,7 +104,7 @@ import {
 
 type PatternFormTab = 'prestador' | 'servico' | 'tomador' | 'credenciais';
 type ServiceDetailSubTab = 'geral' | 'issqn' | 'retencao' | 'ibs_cbs' | 'exportacao';
-type RecipientDetailSubTab = 'geral' | 'endereco' | 'fiscal';
+type RecipientDetailSubTab = 'cadastro' | 'fiscal' | 'fornecimento';
 
 interface NfsePatternFormModalProps {
   isOpen: boolean;
@@ -187,6 +190,9 @@ const createEmptyService = (
 const createEmptyRecipient = (defaultServiceId: string | null): NfseRecipient => ({
   id: generateUuid(),
   linked_service_id: defaultServiceId,
+  linked_services: defaultServiceId
+    ? [{ service_id: defaultServiceId, default_amount: null, default_due_day: null, is_primary: true }]
+    : [],
   document_type: 'CNPJ',
   document_number: '',
   legal_name: '',
@@ -277,7 +283,7 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
   const { addToast } = useToast();
   const [activeTab, setActiveTab] = useState<PatternFormTab>('prestador');
   const [activeServiceSubTab, setActiveServiceSubTab] = useState<ServiceDetailSubTab>('geral');
-  const [activeRecipientSubTab, setActiveRecipientSubTab] = useState<RecipientDetailSubTab>('geral');
+  const [activeRecipientSubTab, setActiveRecipientSubTab] = useState<RecipientDetailSubTab>('cadastro');
   const [form, setForm] = useState<NfsePattern>(() => createInitialPattern(orgId));
   const [selectedServiceIndex, setSelectedServiceIndex] = useState(0);
   const [selectedRecipientIndex, setSelectedRecipientIndex] = useState(0);
@@ -332,7 +338,7 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
     if (!isOpen) return;
     setActiveTab('prestador');
     setActiveServiceSubTab('geral');
-    setActiveRecipientSubTab('geral');
+    setActiveRecipientSubTab('cadastro');
     setSelectedServiceIndex(0);
     setSelectedRecipientIndex(0);
     setIsEditingIssLocations(false);
@@ -687,7 +693,7 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
     setForm((prev) => {
       const nextIndex = prev.recipients.length;
       setSelectedRecipientIndex(nextIndex);
-      setActiveRecipientSubTab('geral');
+      setActiveRecipientSubTab('cadastro');
       return { ...prev, recipients: [...prev.recipients, newRecipient] };
     });
   };
@@ -733,16 +739,16 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
       updateCurrentRecipient({
         document_type: 'CNPJ',
         document_number: cnpj,
-        legal_name: data.razao_social || currentRecipient.legal_name,
-        email: data.email || currentRecipient.email,
+        legal_name: toTitleCase(String(data.razao_social || '').trim()) || currentRecipient.legal_name,
+        email: data.email ? String(data.email).trim().toLowerCase() : currentRecipient.email,
         phone: data.ddd_telefone_1 || currentRecipient.phone,
         zip_code: data.cep ? String(data.cep).replace(/\D/g, '') : currentRecipient.zip_code,
-        street: data.logradouro || currentRecipient.street,
-        street_number: data.numero || currentRecipient.street_number,
-        complement: data.complemento || currentRecipient.complement,
-        neighborhood: data.bairro || currentRecipient.neighborhood,
-        city: data.municipio || currentRecipient.city,
-        state: data.uf || currentRecipient.state,
+        street: toTitleCase(String(data.logradouro || '').trim()) || currentRecipient.street,
+        street_number: data.numero ? String(data.numero).trim() : currentRecipient.street_number,
+        complement: toTitleCase(String(data.complemento || '').trim()) || currentRecipient.complement,
+        neighborhood: toTitleCase(String(data.bairro || '').trim()) || currentRecipient.neighborhood,
+        city: toTitleCase(String(data.municipio || '').trim()) || currentRecipient.city,
+        state: data.uf ? String(data.uf).trim().toUpperCase() : currentRecipient.state,
         ibge_code: data.codigo_municipio_ibge ? String(data.codigo_municipio_ibge) : currentRecipient.ibge_code,
       });
       addToast('success', 'CNPJ localizado', 'Dados cadastrais do tomador preenchidos automaticamente.');
@@ -942,7 +948,7 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
     const invalidRecipientIdx = form.recipients.findIndex((r) => !r.legal_name.trim() || !r.document_number.trim());
     if (invalidRecipientIdx !== -1) {
       setActiveTab('tomador');
-      setActiveRecipientSubTab('geral');
+      setActiveRecipientSubTab('cadastro');
       setSelectedRecipientIndex(invalidRecipientIdx);
       addToast('warning', 'Tomador incompleto', `Informe Razão Social e Documento no Tomador ${invalidRecipientIdx + 1}.`);
       return;
@@ -998,9 +1004,12 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
       return {
         missingGeral: [] as string[],
         missingAddress: [] as string[],
+        missingCadastro: [] as string[],
         hasAddressComplete: false,
         hasSpecialFiscal: false,
-        activeFiscalCount: 0,
+        activeSpecialConditionsCount: 0,
+        hasBillingConfig: false,
+        hasFornecimentoConfig: false,
       };
     }
 
@@ -1022,19 +1031,37 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
       }
     }
 
-    const activeFiscalCount =
+    const activeSpecialConditionsCount =
       (currentRecipient.is_governmental ? 1 : 0) +
       (currentRecipient.is_service_export ? 1 : 0) +
-      (currentRecipient.is_use_consumption ? 1 : 0) +
-      (currentRecipient.ind_dest && currentRecipient.ind_dest !== '0' ? 1 : 0) +
-      (currentRecipient.has_intermediary ? 1 : 0);
+      (currentRecipient.is_use_consumption ? 1 : 0);
+
+    const currentLinkedServices = normalizeRecipientLinkedServices(
+      currentRecipient.linked_services,
+      currentRecipient.linked_service_id,
+      currentRecipient.default_amount,
+      currentRecipient.default_due_day
+    );
+    const hasBillingConfig = Boolean(
+      currentLinkedServices.length > 0 ||
+        currentRecipient.default_amount !== null ||
+        currentRecipient.default_due_day !== null
+    );
+
+    const hasFornecimentoConfig = Boolean(
+      (currentRecipient.ind_dest && currentRecipient.ind_dest !== '0') ||
+        currentRecipient.has_intermediary
+    );
 
     return {
       missingGeral,
       missingAddress,
+      missingCadastro: [...missingGeral, ...missingAddress],
       hasAddressComplete: missingAddress.length === 0,
-      hasSpecialFiscal: activeFiscalCount > 0,
-      activeFiscalCount,
+      hasSpecialFiscal: activeSpecialConditionsCount > 0,
+      activeSpecialConditionsCount,
+      hasBillingConfig,
+      hasFornecimentoConfig,
     };
   }, [currentRecipient]);
 
@@ -1046,29 +1073,26 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
     warningTooltip?: string;
   }[] = [
     {
-      id: 'geral',
-      label: 'Geral & Contato',
+      id: 'cadastro',
+      label: 'Cadastro',
       icon: <FileText size={13} />,
+      highlight: recipientStatus.missingCadastro.length === 0,
       warningTooltip:
-        recipientStatus.missingGeral.length > 0
-          ? `Obrigatório pendente: ${recipientStatus.missingGeral.join(', ')}`
-          : undefined,
-    },
-    {
-      id: 'endereco',
-      label: 'Endereço',
-      icon: <MapPin size={13} />,
-      highlight: recipientStatus.hasAddressComplete,
-      warningTooltip:
-        recipientStatus.missingAddress.length > 0
-          ? `Endereço incompleto: ${recipientStatus.missingAddress.join(', ')}`
+        recipientStatus.missingCadastro.length > 0
+          ? `Pendências no cadastro: ${recipientStatus.missingCadastro.join(', ')}`
           : undefined,
     },
     {
       id: 'fiscal',
-      label: 'Perfil Fiscal',
-      icon: <SlidersHorizontal size={13} />,
-      highlight: recipientStatus.hasSpecialFiscal,
+      label: 'Serviço Padrão',
+      icon: <Receipt size={13} />,
+      highlight: recipientStatus.hasBillingConfig,
+    },
+    {
+      id: 'fornecimento',
+      label: 'Participantes',
+      icon: <Users size={13} />,
+      highlight: recipientStatus.hasFornecimentoConfig,
     },
   ];
 
@@ -1102,7 +1126,7 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      size="6xl"
+      size="7xl"
       backdropClassName="bg-slate-950/15 dark:bg-slate-950/35 backdrop-blur-sm"
       footerClassName="glass-card-inset"
       title={
@@ -1312,27 +1336,37 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                   <div className="lg:col-span-2 min-h-[54px] px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20 transition-all glass-chat-field flex flex-col justify-center">
                     <div className="flex items-center justify-between gap-1">
                       <label
-                        htmlFor="nfse-emitter-ibge"
+                        htmlFor="nfse-contracted-qty"
                         className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 leading-none cursor-text truncate"
                       >
-                        Cód. IBGE Prestador
+                        Qtde. Contratada (mês)
                       </label>
-                      <Tooltip content="Código IBGE do Município Prestador (7 dígitos)" position="top">
+                      <Tooltip
+                        content="Franquia mensal de NFS-e contratada pelo cliente (considera notas Autorizadas + Canceladas). Deixe vazio para sem limite."
+                        position="top"
+                      >
                         <span className="text-[9px] font-bold text-indigo-500 dark:text-indigo-400 cursor-help leading-none">?</span>
                       </Tooltip>
                     </div>
                     <input
-                      id="nfse-emitter-ibge"
-                      type="text"
-                      inputMode="numeric"
-                      value={form.emitter_ibge_code}
-                      onChange={(e) =>
+                      id="nfse-contracted-qty"
+                      type="number"
+                      min={0}
+                      step={1}
+                      value={form.contracted_monthly_qty ?? ''}
+                      onChange={(e) => {
+                        const raw = e.target.value.trim();
+                        if (!raw) {
+                          setForm((p) => ({ ...p, contracted_monthly_qty: null }));
+                          return;
+                        }
+                        const parsed = Math.floor(Number(raw));
                         setForm((p) => ({
                           ...p,
-                          emitter_ibge_code: e.target.value.replace(/\D/g, '').slice(0, 7),
-                        }))
-                      }
-                      placeholder="3550308"
+                          contracted_monthly_qty: Number.isFinite(parsed) && parsed > 0 ? parsed : null,
+                        }));
+                      }}
+                      placeholder="Sem limite"
                       className="w-full bg-transparent text-xs font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none mt-1.5 leading-none"
                     />
                   </div>
@@ -1399,7 +1433,7 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
               </div>
             </div>
 
-            {/* Provedor de Transmissão + Quantidade Mensal Contratada */}
+            {/* Provedor de Transmissão + Código IBGE do Prestador */}
             <div className="p-3.5 rounded-xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3">
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-end">
                 <div className="lg:col-span-8">
@@ -1419,13 +1453,13 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                 <div className="lg:col-span-4">
                   <div className="flex items-center justify-between gap-1 mb-1">
                     <label
-                      htmlFor="nfse-contracted-qty"
+                      htmlFor="nfse-emitter-ibge"
                       className="block text-xs font-medium text-slate-700 dark:text-slate-300 truncate"
                     >
-                      Qtde. Contratada (mês)
+                      Cód. IBGE Prestador
                     </label>
                     <Tooltip
-                      content="Franquia mensal de NFS-e contratada pelo cliente (considera notas Autorizadas + Canceladas). Deixe vazio para sem limite."
+                      content="Código IBGE do Município Prestador (7 dígitos)"
                       position="top"
                     >
                       <span className="text-[10px] font-bold text-indigo-500 dark:text-indigo-400 cursor-help shrink-0">
@@ -1434,24 +1468,17 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                     </Tooltip>
                   </div>
                   <input
-                    id="nfse-contracted-qty"
-                    type="number"
-                    min={0}
-                    step={1}
-                    value={form.contracted_monthly_qty ?? ''}
-                    onChange={(e) => {
-                      const raw = e.target.value.trim();
-                      if (!raw) {
-                        setForm((p) => ({ ...p, contracted_monthly_qty: null }));
-                        return;
-                      }
-                      const parsed = Math.floor(Number(raw));
+                    id="nfse-emitter-ibge"
+                    type="text"
+                    inputMode="numeric"
+                    value={form.emitter_ibge_code}
+                    onChange={(e) =>
                       setForm((p) => ({
                         ...p,
-                        contracted_monthly_qty: Number.isFinite(parsed) && parsed > 0 ? parsed : null,
-                      }));
-                    }}
-                    placeholder="Sem limite (opcional)"
+                        emitter_ibge_code: e.target.value.replace(/\D/g, '').slice(0, 7),
+                      }))
+                    }
+                    placeholder="3550308"
                     className="w-full h-10 px-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-all glass-chat-field"
                   />
                 </div>
@@ -2127,7 +2154,7 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
                     <div className="lg:col-span-5">
                       <Select
-                        label="Tipo de Retenção PIS / COFINS / CSLL (CSRF) *"
+                        label="Tipo de Retenção CSRF *"
                         value={currentService.pis_cofins_csll_type}
                         onChange={(e) =>
                           updateCurrentService({ pis_cofins_csll_type: e.target.value as PisCofinsCsllRetentionType })
@@ -2138,7 +2165,7 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                     </div>
                     <div className="lg:col-span-4">
                       <Select
-                        label="CST PIS / COFINS"
+                        label="CST PIS-COFINS"
                         value={currentService.pis_cofins_cst}
                         onChange={(e) => updateCurrentService({ pis_cofins_cst: e.target.value })}
                         options={PIS_COFINS_CST_OPTIONS}
@@ -2444,7 +2471,7 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
                       <div className="sm:col-span-3">
                         <NfseCstPicker
-                          label="CST IBS/CBS"
+                          label="CST IBS-CBS"
                           cTribNac={currentService.national_code}
                           nbsCode={currentService.nbs_code}
                           value={currentService.ibs_cbs_cst}
@@ -2467,7 +2494,7 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                       </div>
                       <div className="sm:col-span-3">
                         <NfseCClassTribPicker
-                          label="Classificação (cClassTrib)"
+                          label="cClassTrib"
                           cTribNac={currentService.national_code}
                           nbsCode={currentService.nbs_code}
                           cst={currentService.ibs_cbs_cst}
@@ -2501,7 +2528,7 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                       </div>
                       <div className="sm:col-span-3">
                         <NfseIndOpPicker
-                          label="Indicador Oper. (cIndOp)"
+                          label="Indicador cIndOp"
                           cTribNac={currentService.national_code}
                           nbsCode={currentService.nbs_code}
                           cstCode={currentService.ibs_cbs_cst || currentService.ibs_cbs_cclasstrib}
@@ -2512,7 +2539,7 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                       </div>
                       <div className="sm:col-span-3">
                         <NfseNumericInput
-                          label="Dedução / Exclusão Base (R$)"
+                          label="Dedução Base IBS-CBS"
                           prefix="R$"
                           value={currentService.ibs_cbs_deduction_value}
                           onChange={(val) => updateCurrentService({ ibs_cbs_deduction_value: val ?? 0 })}
@@ -2884,8 +2911,8 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                     </span>
                   </div>
 
-                  {/* SUB-ABA 3.1: GERAL & CONTATO */}
-                  {activeRecipientSubTab === 'geral' && (
+                  {/* SUB-ABA 3.1: CADASTRO (Identificação, Contato, Endereço e Condições Fiscais Especiais) */}
+                  {activeRecipientSubTab === 'cadastro' && (
                     <div className="space-y-4">
                       {/* Card 1: Identificação do Tomador */}
                       <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3">
@@ -3027,69 +3054,8 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                         </div>
                       </div>
 
-                      {/* Card 3: Faturamento Padrão */}
-                      <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3">
-                        <div className="flex items-center gap-1.5">
-                          <Receipt size={14} className="text-indigo-500 dark:text-indigo-400" />
-                          <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                            Faturamento Padrão
-                          </h4>
-                        </div>
-
-                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
-                          <div className="lg:col-span-6">
-                            <Select
-                              label="Serviço Vinculado"
-                              value={currentRecipient.linked_service_id || ''}
-                              onChange={(e) => handleSelectRecipientService(e.target.value)}
-                              options={[
-                                { value: '', label: 'Nenhum vínculo fixo (escolher na emissão)' },
-                                ...form.services.map((s) => ({
-                                  value: s.id,
-                                  label: `${s.national_code || 'Sem cód.'}${s.service_title ? ` - ${s.service_title}` : ''}`,
-                                })),
-                              ]}
-                              className="glass-chat-field"
-                            />
-                          </div>
-                          <div className="lg:col-span-3">
-                            <NfseNumericInput
-                              label="Valor Mensal (R$)"
-                              nullable
-                              prefix="R$"
-                              value={currentRecipient.default_amount}
-                              onChange={(val) => updateCurrentRecipient({ default_amount: val })}
-                              placeholder="1.500,00"
-                              className="glass-chat-field"
-                            />
-                          </div>
-                          <div className="lg:col-span-3">
-                            <Input
-                              label="Dia Vencimento"
-                              type="number"
-                              min={1}
-                              max={31}
-                              value={currentRecipient.default_due_day ?? ''}
-                              onChange={(e) =>
-                                updateCurrentRecipient({
-                                  default_due_day:
-                                    e.target.value === ''
-                                      ? null
-                                      : Math.min(31, Math.max(1, Number(e.target.value))),
-                                })
-                              }
-                              placeholder="Ex.: 10"
-                              className="glass-chat-field"
-                            />
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* SUB-ABA 3.2: ENDEREÇO */}
-                  {activeRecipientSubTab === 'endereco' && (
-                    <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3.5">
+                      {/* Card 3: Endereço do Tomador (Nacional ou Exterior) */}
+                      <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5">
                           <MapPin size={14} className="text-indigo-500 dark:text-indigo-400" />
@@ -3316,77 +3282,9 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                           </div>
                         </div>
                       )}
-                    </div>
-                  )}
-
-                  {/* SUB-ABA 3.3: PERFIL FISCAL */}
-                  {activeRecipientSubTab === 'fiscal' && (
-                    <div className="space-y-4">
-                      {/* Card 1: Destinação e Fornecimento */}
-                      <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3">
-                        <div className="flex items-center gap-1.5">
-                          <SlidersHorizontal size={14} className="text-indigo-500 dark:text-indigo-400" />
-                          <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                            Destinação & Tipo de Fornecimento (NT 009)
-                          </h4>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
-                          <Select
-                            label="Indicador do Destinatário (indDest)"
-                            value={currentRecipient.ind_dest || '0'}
-                            onChange={(e) => {
-                              const nextVal = e.target.value;
-                              updateCurrentRecipient({
-                                ind_dest: nextVal,
-                                ibs_cbs_dest:
-                                  nextVal === '1'
-                                    ? currentRecipient.ibs_cbs_dest || createEmptyNfsePartyInfo()
-                                    : currentRecipient.ibs_cbs_dest,
-                              });
-                            }}
-                            options={IND_DEST_OPTIONS}
-                            className="glass-chat-field"
-                          />
-                          <Select
-                            label="Tipo de Fornecimento"
-                            value={currentRecipient.supply_type}
-                            onChange={(e) => updateCurrentRecipient({ supply_type: e.target.value })}
-                            options={SUPPLY_TYPE_OPTIONS}
-                            className="glass-chat-field"
-                          />
-                        </div>
-
-                        {/* Destinatário para apuração do IBS/CBS (<dest>) — visível apenas quando indDest = 1 */}
-                        <div
-                          aria-hidden={currentRecipient.ind_dest !== '1'}
-                          className={`grid transition-[grid-template-rows,opacity] duration-300 ease-in-out ${
-                            currentRecipient.ind_dest === '1'
-                              ? 'grid-rows-[1fr] opacity-100'
-                              : 'grid-rows-[0fr] opacity-0 pointer-events-none'
-                          }`}
-                        >
-                          <div className="overflow-hidden">
-                            <div className="pt-3 mt-1 border-t border-slate-200/80 dark:border-slate-700/70 space-y-2.5">
-                              <div className="flex items-center justify-between gap-2 flex-wrap">
-                                <span className="text-[11px] font-bold uppercase tracking-wider text-purple-600 dark:text-purple-400">
-                                  Destinatário para Apuração do IBS / CBS
-                                </span>
-                                <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
-                                  Obrigatório quando o destinatário difere do tomador/adquirente
-                                </span>
-                              </div>
-                              <NfsePartyFields
-                                entityLabel="Destinatário IBS/CBS"
-                                value={currentRecipient.ibs_cbs_dest || createEmptyNfsePartyInfo()}
-                                onChange={(nextDest) => updateCurrentRecipient({ ibs_cbs_dest: nextDest })}
-                              />
-                            </div>
-                          </div>
-                        </div>
                       </div>
 
-                      {/* Card 2: Condições Fiscais Especiais */}
+                      {/* Card 4: Condições Fiscais Especiais */}
                       <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3">
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-1.5">
@@ -3395,9 +3293,9 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                               Condições Fiscais Especiais
                             </h4>
                           </div>
-                          {recipientStatus.activeFiscalCount > 0 && (
+                          {recipientStatus.activeSpecialConditionsCount > 0 && (
                             <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-500/30">
-                              {recipientStatus.activeFiscalCount} regra(s) ativa(s)
+                              {recipientStatus.activeSpecialConditionsCount} regra(s) ativa(s)
                             </span>
                           )}
                         </div>
@@ -3467,8 +3365,319 @@ export const NfsePatternFormModal: React.FC<NfsePatternFormModalProps> = ({
                           </div>
                         </div>
                       </div>
+                    </div>
+                  )}
 
-                      {/* Card 3: Intermediário do Serviço vinculado a este Tomador (Opcional — <interm>) */}
+                  {/* SUB-ABA 3.2: SERVIÇO PADRÃO (Serviços Vinculados) */}
+                  {activeRecipientSubTab === 'fiscal' && (() => {
+                    const linkedList = normalizeRecipientLinkedServices(
+                      currentRecipient.linked_services,
+                      currentRecipient.linked_service_id,
+                      currentRecipient.default_amount,
+                      currentRecipient.default_due_day
+                    );
+                    const linkedServiceIds = new Set(linkedList.map((item) => item.service_id));
+                    const availableServicesToAdd = form.services.filter((s) => !linkedServiceIds.has(s.id));
+
+                    const syncLinkedServices = (nextList: NfseRecipientLinkedService[]) => {
+                      const normalized = nextList.map((item, idx) => ({
+                        ...item,
+                        is_primary:
+                          nextList.some((x) => x.is_primary) ? Boolean(item.is_primary) : idx === 0,
+                      }));
+                      const primary = normalized.find((x) => x.is_primary) || normalized[0] || null;
+                      const primarySvc = primary
+                        ? form.services.find((s) => s.id === primary.service_id)
+                        : null;
+                      updateCurrentRecipient({
+                        linked_services: normalized,
+                        linked_service_id: primary ? primary.service_id : null,
+                        default_amount: primary ? primary.default_amount : null,
+                        default_due_day: primary ? primary.default_due_day : null,
+                        ...(primarySvc?.iss_operation_nature === 'exportacao'
+                          ? { is_service_export: true, supply_type: 'exportacao_servico' }
+                          : {}),
+                      });
+                    };
+
+                    const handleAddLinkedService = () => {
+                      const nextSvc = availableServicesToAdd[0];
+                      if (!nextSvc) return;
+                      syncLinkedServices([
+                        ...linkedList,
+                        {
+                          service_id: nextSvc.id,
+                          default_amount: nextSvc.default_amount ?? null,
+                          default_due_day: null,
+                          is_primary: linkedList.length === 0,
+                        },
+                      ]);
+                    };
+
+                    const handleUpdateLinkedRow = (
+                      index: number,
+                      patch: Partial<NfseRecipientLinkedService>
+                    ) => {
+                      const next = linkedList.map((item, idx) =>
+                        idx === index ? { ...item, ...patch } : item
+                      );
+                      syncLinkedServices(next);
+                    };
+
+                    const handleSetPrimaryRow = (index: number) => {
+                      const next = linkedList.map((item, idx) => ({
+                        ...item,
+                        is_primary: idx === index,
+                      }));
+                      syncLinkedServices(next);
+                    };
+
+                    const handleRemoveLinkedRow = (index: number) => {
+                      const next = linkedList.filter((_, idx) => idx !== index);
+                      if (next.length > 0 && !next.some((x) => x.is_primary)) {
+                        next[0] = { ...next[0], is_primary: true };
+                      }
+                      syncLinkedServices(next);
+                    };
+
+                    return (
+                      <div className="space-y-4">
+                        {/* Card: Serviços Vinculados */}
+                        <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5">
+                              <Receipt size={14} className="text-indigo-500 dark:text-indigo-400" />
+                              <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                                Serviços Vinculados
+                              </h4>
+                              {linkedList.length > 0 && (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-500/30">
+                                  {linkedList.length} serviço(s)
+                                </span>
+                              )}
+                            </div>
+
+                            <Tooltip
+                              content={
+                                availableServicesToAdd.length > 0
+                                  ? 'Vincular outro código de serviço cadastrado neste padrão a este tomador'
+                                  : 'Todos os serviços cadastrados na aba #2 já estão vinculados a este tomador'
+                              }
+                              position="top"
+                            >
+                              <button
+                                type="button"
+                                disabled={availableServicesToAdd.length === 0}
+                                onClick={handleAddLinkedService}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-indigo-600 hover:bg-indigo-700 disabled:opacity-45 disabled:cursor-not-allowed text-white transition-colors cursor-pointer"
+                              >
+                                <Plus size={12} />
+                                Vincular Serviço
+                              </button>
+                            </Tooltip>
+                          </div>
+
+                          {linkedList.length === 0 ? (
+                            <div className="p-4 rounded-xl bg-white/80 dark:bg-slate-900/60 border border-dashed border-slate-300 dark:border-slate-700 text-center space-y-2">
+                              <p className="text-xs text-slate-500 dark:text-slate-400">
+                                Nenhum serviço vinculado fixo para este tomador. Na emissão, o usuário poderá escolher livremente qualquer serviço do padrão.
+                              </p>
+                              {availableServicesToAdd.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={handleAddLinkedService}
+                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-500/15 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 transition-colors cursor-pointer"
+                                >
+                                  <Plus size={13} />
+                                  Vincular primeiro serviço
+                                </button>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="space-y-2.5">
+                              {linkedList.map((linkItem, idx) => {
+                                const rowOptions = form.services
+                                  .filter((s) => s.id === linkItem.service_id || !linkedServiceIds.has(s.id))
+                                  .map((s) => ({
+                                    value: s.id,
+                                    label: `${s.national_code || 'Sem cód.'}${s.service_title ? ` - ${s.service_title}` : ''}`,
+                                  }));
+
+                                return (
+                                  <div
+                                    key={`${linkItem.service_id}-${idx}`}
+                                    className={`p-3 rounded-xl border transition-colors space-y-2.5 ${
+                                      linkItem.is_primary
+                                        ? 'bg-white dark:bg-slate-900 border-indigo-200 dark:border-indigo-500/40 shadow-xs'
+                                        : 'bg-white/80 dark:bg-slate-900/70 border-slate-200 dark:border-slate-700/80 glass-chat-item'
+                                    }`}
+                                  >
+                                    <div className="flex items-center justify-between gap-2">
+                                      <div className="flex items-center gap-1.5">
+                                        {linkItem.is_primary ? (
+                                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-500/30">
+                                            <CheckCircle2 size={10} />
+                                            Serviço Principal
+                                          </span>
+                                        ) : (
+                                          <Tooltip
+                                            content="Definir como serviço principal (pré-selecionado automaticamente ao escolher este tomador na emissão)"
+                                            position="top"
+                                          >
+                                            <button
+                                              type="button"
+                                              onClick={() => handleSetPrimaryRow(idx)}
+                                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-indigo-50 dark:hover:bg-indigo-500/15 hover:text-indigo-600 dark:hover:text-indigo-300 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
+                                            >
+                                              Definir como principal
+                                            </button>
+                                          </Tooltip>
+                                        )}
+                                      </div>
+                                      <Tooltip content="Remover vínculo deste serviço" position="top">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleRemoveLinkedRow(idx)}
+                                          className="p-1 rounded-lg text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors cursor-pointer"
+                                        >
+                                          <Trash2 size={13} />
+                                        </button>
+                                      </Tooltip>
+                                    </div>
+
+                                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
+                                      <div className="lg:col-span-6">
+                                        <Select
+                                          label="Serviço Vinculado"
+                                          value={linkItem.service_id}
+                                          onChange={(e) => {
+                                            const nextSid = e.target.value;
+                                            const svcObj = form.services.find((s) => s.id === nextSid);
+                                            handleUpdateLinkedRow(idx, {
+                                              service_id: nextSid,
+                                              default_amount:
+                                                linkItem.default_amount ?? svcObj?.default_amount ?? null,
+                                            });
+                                          }}
+                                          options={rowOptions}
+                                          className="glass-chat-field"
+                                        />
+                                      </div>
+                                      <div className="lg:col-span-3">
+                                        <NfseNumericInput
+                                          label="Valor Mensal (R$)"
+                                          nullable
+                                          prefix="R$"
+                                          value={linkItem.default_amount}
+                                          onChange={(val) =>
+                                            handleUpdateLinkedRow(idx, { default_amount: val })
+                                          }
+                                          placeholder="1.500,00"
+                                          className="glass-chat-field"
+                                        />
+                                      </div>
+                                      <div className="lg:col-span-3">
+                                        <Input
+                                          label="Dia Vencimento"
+                                          type="number"
+                                          min={1}
+                                          max={31}
+                                          value={linkItem.default_due_day ?? ''}
+                                          onChange={(e) =>
+                                            handleUpdateLinkedRow(idx, {
+                                              default_due_day:
+                                                e.target.value === ''
+                                                  ? null
+                                                  : Math.min(31, Math.max(1, Number(e.target.value))),
+                                            })
+                                          }
+                                          placeholder="Ex.: 10"
+                                          className="glass-chat-field"
+                                        />
+                                      </div>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            O serviço marcado como <strong>Principal</strong> é carregado automaticamente ao selecionar este tomador na emissão. Quando houver 2 ou mais serviços vinculados, o emissor exibe atalhos rápidos para alternar entre eles com seus respectivos valores e vencimentos.
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {/* SUB-ABA 3.3: FORNECIMENTO (Destinação NT 009 + Intermediário do Serviço) */}
+                  {activeRecipientSubTab === 'fornecimento' && (
+                    <div className="space-y-4">
+                      {/* Card 1: Destinação e Fornecimento */}
+                      <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3">
+                        <div className="flex items-center gap-1.5">
+                          <SlidersHorizontal size={14} className="text-indigo-500 dark:text-indigo-400" />
+                          <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                            Destinação & Tipo de Fornecimento (NT 009)
+                          </h4>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                          <Select
+                            label="Indicador do Destinatário (indDest)"
+                            value={currentRecipient.ind_dest || '0'}
+                            onChange={(e) => {
+                              const nextVal = e.target.value;
+                              updateCurrentRecipient({
+                                ind_dest: nextVal,
+                                ibs_cbs_dest:
+                                  nextVal === '1'
+                                    ? currentRecipient.ibs_cbs_dest || createEmptyNfsePartyInfo()
+                                    : currentRecipient.ibs_cbs_dest,
+                              });
+                            }}
+                            options={IND_DEST_OPTIONS}
+                            className="glass-chat-field"
+                          />
+                          <Select
+                            label="Tipo de Fornecimento"
+                            value={currentRecipient.supply_type}
+                            onChange={(e) => updateCurrentRecipient({ supply_type: e.target.value })}
+                            options={SUPPLY_TYPE_OPTIONS}
+                            className="glass-chat-field"
+                          />
+                        </div>
+
+                        {/* Destinatário para apuração do IBS/CBS (<dest>) — visível apenas quando indDest = 1 */}
+                        <div
+                          aria-hidden={currentRecipient.ind_dest !== '1'}
+                          className={`grid transition-[grid-template-rows,opacity] duration-300 ease-in-out ${
+                            currentRecipient.ind_dest === '1'
+                              ? 'grid-rows-[1fr] opacity-100'
+                              : 'grid-rows-[0fr] opacity-0 pointer-events-none'
+                          }`}
+                        >
+                          <div className="overflow-hidden">
+                            <div className="pt-3 mt-1 border-t border-slate-200/80 dark:border-slate-700/70 space-y-2.5">
+                              <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <span className="text-[11px] font-bold uppercase tracking-wider text-purple-600 dark:text-purple-400">
+                                  Destinatário para Apuração do IBS / CBS
+                                </span>
+                                <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                                  Obrigatório quando o destinatário difere do tomador/adquirente
+                                </span>
+                              </div>
+                              <NfsePartyFields
+                                entityLabel="Destinatário IBS/CBS"
+                                value={currentRecipient.ibs_cbs_dest || createEmptyNfsePartyInfo()}
+                                onChange={(nextDest) => updateCurrentRecipient({ ibs_cbs_dest: nextDest })}
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Card 2: Intermediário do Serviço vinculado a este Tomador (Opcional — <interm>) */}
                       <div className="rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 glass-card-inset overflow-hidden">
                         <div className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                           <div className="flex items-center gap-2.5 min-w-0">

@@ -38,6 +38,7 @@ export const Nfse: React.FC<NfseProps> = ({ userProfile }) => {
   const [editingPattern, setEditingPattern] = useState<NfsePattern | null>(null);
   const [isEmitterFormOpen, setIsEmitterFormOpen] = useState(false);
   const [openSelectEmitterSignal, setOpenSelectEmitterSignal] = useState(0);
+  const [preselectPatternId, setPreselectPatternId] = useState<string | null>(null);
 
   const orgId = userProfile?.org_id || userProfile?.id || '';
   const userId = userProfile?.id || '';
@@ -187,9 +188,16 @@ export const Nfse: React.FC<NfseProps> = ({ userProfile }) => {
       setActiveTab('padroes');
       return;
     }
+    setPreselectPatternId(null);
     if (activeTab !== 'emissor') {
       setActiveTab('emissor');
     }
+    setOpenSelectEmitterSignal((prev) => prev + 1);
+  };
+
+  const handleEmitWithPattern = (pattern: NfsePattern) => {
+    setPreselectPatternId(pattern.id);
+    setActiveTab('emissor');
     setOpenSelectEmitterSignal((prev) => prev + 1);
   };
 
@@ -284,6 +292,7 @@ export const Nfse: React.FC<NfseProps> = ({ userProfile }) => {
           invoices={invoices}
           loading={loading}
           openSelectEmitterSignal={openSelectEmitterSignal}
+          preselectPatternId={preselectPatternId}
           onEmitterFormOpenChange={setIsEmitterFormOpen}
           onGoToPatterns={() => setActiveTab('padroes')}
           onInvoiceCreated={loadModuleData}
@@ -293,10 +302,12 @@ export const Nfse: React.FC<NfseProps> = ({ userProfile }) => {
       ) : (
         <NfsePatternsTab
           patterns={patterns}
+          invoices={invoices}
           loading={loading}
           onCreateNew={handleOpenCreatePattern}
           onEditPattern={handleOpenEditPattern}
           onDeletePattern={handleDeletePattern}
+          onEmitWithPattern={handleEmitWithPattern}
         />
       )}
 

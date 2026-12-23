@@ -29,6 +29,10 @@ import {
   Loader2,
   Save,
   MapPin,
+  Layers,
+  LayoutList,
+  LayoutGrid,
+  Table2,
 } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Input, SearchableSelect, Select, Textarea } from '../ui/Input';
@@ -37,6 +41,7 @@ import { Tooltip } from '../ui/Tooltip';
 import { Modal } from '../ui/Modal';
 import { ConfirmModal } from '../ui/ConfirmModal';
 import { TAX_REGIME_LABELS } from '../../types';
+import { toTitleCase } from '../../utils/stringUtils';
 import { useToast } from '../../contexts/ToastContext';
 import { NfseNumericInput } from './NfseNumericInput';
 import { NfseEmissionTagChips } from './NfseDescriptionTagEditor';
@@ -49,6 +54,8 @@ import {
 } from './nfseNationalCatalog';
 import { NfsePartyFields } from './NfsePartyFields';
 import { NfseInvoiceActionMenu } from './NfseInvoiceActionMenu';
+import { NfseInvoiceCardList } from './NfseInvoiceCardList';
+import { NFSE_STATUS_BADGE_MAP, resolveNfseInvoiceRowInfo } from './nfseInvoiceRowInfo';
 import { NfseIssLocationsBar } from './NfseIssLocationsBar';
 import { NFSE_COUNTRY_SELECT_OPTIONS } from './nfseCountries';
 import {
@@ -65,6 +72,7 @@ import {
   NfseServiceItem,
   NO_NIF_REASON_OPTIONS,
   normalizeNfsePartyInfo,
+  normalizeRecipientLinkedServices,
   PIS_COFINS_CSLL_OPTIONS,
   PisCofinsCsllRetentionType,
   SEFIN_CANCELLATION_REASON_OPTIONS,
@@ -102,6 +110,7 @@ interface NfseEmitterTabProps {
   invoices: NfseInvoice[];
   loading: boolean;
   openSelectEmitterSignal?: number;
+  preselectPatternId?: string | null;
   onEmitterFormOpenChange?: (isOpen: boolean) => void;
   onGoToPatterns: () => void;
   onInvoiceCreated: () => Promise<void>;
@@ -147,28 +156,6 @@ const resolveDpsCompetenceDate = (competenceYYYYMM: string, issueDateYYYYMMDD: s
   return `${year}-${String(month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
 };
 
-const STATUS_BADGE_MAP: Record<NfseInvoiceStatus, { label: string; className: string }> = {
-  rascunho: {
-    label: 'Rascunho',
-    className: 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700',
-  },
-  processando: {
-    label: 'Processando',
-    className: 'bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-500/30',
-  },
-  autorizada: {
-    label: 'Autorizada',
-    className: 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30',
-  },
-  rejeitada: {
-    label: 'Rejeitada',
-    className: 'bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-500/30',
-  },
-  cancelada: {
-    label: 'Cancelada',
-    className: 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/30',
-  },
-};
 
 interface NfseTableFilters {
   numberOrDps: string;
@@ -252,6 +239,7 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
   invoices,
   loading,
   openSelectEmitterSignal = 0,
+  preselectPatternId = null,
   onEmitterFormOpenChange,
   onGoToPatterns,
   onInvoiceCreated,
@@ -286,6 +274,7 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
   const [manualRecipientCountry, setManualRecipientCountry] = useState('');
   const [manualRecipientCountryCode, setManualRecipientCountryCode] = useState('');
   const [showManualAddress, setShowManualAddress] = useState(false);
+  const [showLinkedAddress, setShowLinkedAddress] = useState(false);
   const [isSearchingManualCnpj, setIsSearchingManualCnpj] = useState(false);
   const [isSearchingManualCep, setIsSearchingManualCep] = useState(false);
   const [transmittingInvoiceId, setTransmittingInvoiceId] = useState<string | null>(null);
@@ -319,7 +308,66 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
   const [overrideExportCurrency, setOverrideExportCurrency] = useState<string>('');
   const [overrideExportForeignAmount, setOverrideExportForeignAmount] = useState<number | null>(null);
 
-  // Seção "Cálculos e Impostos" (expandida por padrão)
+  // Seção "Cálculos e Impostos" (expandida por padrão) e Modo de Layout do Formulário (Clássico vs Empilhado)
+  const [formLayoutMode, setFormLayoutMode] = useState<'classic' | 'stacked'>(() => {
+    try {
+      return localStorage.getItem('nfse_emitter_form_layout') === 'stacked' ? 'stacked' : 'classic';
+    } catch {
+      return 'classic';
+    }
+  });
+  const formScrollContainerRef = useRef<HTMLDivElement>(null);
+
+  // Modo de visualização das notas fiscais (Tabela x Cards). Padrão: Cards em telas pequenas (celular).
+  const [invoiceViewMode, setInvoiceViewMode] = useState<'table' | 'cards'>(() => {
+    try {
+      const stored = localStorage.getItem('nfse_invoice_view_mode');
+      if (stored === 'table' || stored === 'cards') return stored;
+      return window.innerWidth < 768 ? 'cards' : 'table';
+    } catch {
+      return 'table';
+    }
+  });
+
+  const handleChangeInvoiceViewMode = (mode: 'table' | 'cards') => {
+    setInvoiceViewMode(mode);
+    try {
+      localStorage.setItem('nfse_invoice_view_mode', mode);
+    } catch {
+      // ignora indisponibilidade de storage
+    }
+  };
+
+  const handleChangeFormLayoutMode = (mode: 'classic' | 'stacked') => {
+    setFormLayoutMode(mode);
+    try {
+      localStorage.setItem('nfse_emitter_form_layout', mode);
+    } catch {
+      // ignora indisponibilidade de storage
+    }
+  };
+
+  const isStackedLayout = formLayoutMode === 'stacked';
+  const getSectionStackProps = (
+    index: number,
+    baseClass: string,
+    options?: { splitScroll?: boolean }
+  ) =>
+    isStackedLayout
+      ? {
+          id: `nfse-form-step-${index}`,
+          style: { top: `${index * 6}px`, zIndex: 10 + index * 5 } as React.CSSProperties,
+          className: `${baseClass} sticky max-h-[calc(100dvh-16.5rem)] ${
+            options?.splitScroll
+              ? 'flex flex-col overflow-hidden'
+              : 'overflow-y-auto custom-scrollbar'
+          } !bg-white dark:!bg-slate-900 border-slate-200/95 dark:border-slate-700/90 shadow-[0_-10px_28px_rgba(15,23,42,0.08),0_12px_28px_rgba(15,23,42,0.04)] dark:shadow-[0_-14px_36px_rgba(0,0,0,0.72),0_14px_32px_rgba(0,0,0,0.5)] transition-shadow duration-300`,
+        }
+      : {
+          id: `nfse-form-step-${index}`,
+          className: baseClass,
+        };
+
   const [showAdvancedTaxes, setShowAdvancedTaxes] = useState(true);
   const [overrideNature, setOverrideNature] = useState<NfseOperationNature>('tributavel');
   const [overrideIssBase, setOverrideIssBase] = useState<number | null>(null);
@@ -503,16 +551,16 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
       if (!res.ok) throw new Error('CNPJ não localizado na Receita Federal.');
       const data = await res.json();
       setManualRecipientDocType('CNPJ');
-      setManualRecipientName(data.razao_social || manualRecipientName);
-      setManualRecipientEmail(data.email || manualRecipientEmail);
+      setManualRecipientName(toTitleCase(String(data.razao_social || '').trim()) || manualRecipientName);
+      setManualRecipientEmail(data.email ? String(data.email).trim().toLowerCase() : manualRecipientEmail);
       setManualRecipientPhone(data.ddd_telefone_1 || manualRecipientPhone);
       setManualRecipientZip(data.cep ? String(data.cep).replace(/\D/g, '') : manualRecipientZip);
-      setManualRecipientStreet(data.logradouro || manualRecipientStreet);
-      setManualRecipientNumber(data.numero || manualRecipientNumber);
-      setManualRecipientComplement(data.complemento || manualRecipientComplement);
-      setManualRecipientNeighborhood(data.bairro || manualRecipientNeighborhood);
-      setManualRecipientCity(data.municipio || manualRecipientCity);
-      setManualRecipientState(data.uf || manualRecipientState);
+      setManualRecipientStreet(toTitleCase(String(data.logradouro || '').trim()) || manualRecipientStreet);
+      setManualRecipientNumber(data.numero ? String(data.numero).trim() : manualRecipientNumber);
+      setManualRecipientComplement(toTitleCase(String(data.complemento || '').trim()) || manualRecipientComplement);
+      setManualRecipientNeighborhood(toTitleCase(String(data.bairro || '').trim()) || manualRecipientNeighborhood);
+      setManualRecipientCity(toTitleCase(String(data.municipio || '').trim()) || manualRecipientCity);
+      setManualRecipientState(data.uf ? String(data.uf).trim().toUpperCase() : manualRecipientState);
       setManualRecipientIbge(data.codigo_municipio_ibge ? String(data.codigo_municipio_ibge) : manualRecipientIbge);
       setShowManualAddress(true);
       addToast('success', 'CNPJ encontrado', 'Dados do tomador avulso preenchidos automaticamente.');
@@ -530,7 +578,17 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
   ) => {
     setSelectedRecipientId(recipientId);
     const recipient = pattern.recipients.find((r) => r.id === recipientId) || null;
+    const recipientLinks = recipient
+      ? normalizeRecipientLinkedServices(
+          recipient.linked_services,
+          recipient.linked_service_id,
+          recipient.default_amount,
+          recipient.default_due_day
+        )
+      : [];
+    const primaryLink = recipientLinks.find((x) => x.is_primary) || recipientLinks[0] || null;
     const defaultService =
+      (primaryLink?.service_id && pattern.services.find((s) => s.id === primaryLink.service_id)) ||
       (recipient?.linked_service_id &&
         pattern.services.find((s) => s.id === recipient.linked_service_id)) ||
       pattern.services.find((s) => s.is_default) ||
@@ -561,11 +619,13 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
     setHasIntermediary(Boolean(recInterm || legacyPatternInterm));
     setIntermediaryData(recInterm || legacyPatternInterm || createEmptyNfsePartyInfo());
 
-    const suggestedValue = recipient?.default_amount ?? defaultService?.default_amount ?? null;
+    const suggestedValue =
+      primaryLink?.default_amount ?? recipient?.default_amount ?? defaultService?.default_amount ?? null;
     setGrossAmount(suggestedValue !== null && suggestedValue !== undefined ? Number(suggestedValue) : null);
 
-    if (recipient?.default_due_day) {
-      setDueDate(suggestDueDateFromDay(targetCompetence, recipient.default_due_day));
+    const suggestedDueDay = primaryLink?.default_due_day ?? recipient?.default_due_day ?? null;
+    if (suggestedDueDay) {
+      setDueDate(suggestDueDateFromDay(targetCompetence, suggestedDueDay));
     } else {
       setDueDate('');
     }
@@ -635,9 +695,12 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
   useEffect(() => {
     if (openSelectEmitterSignal > 0 && openSelectEmitterSignal !== lastHandledSignalRef.current) {
       lastHandledSignalRef.current = openSelectEmitterSignal;
+      if (preselectPatternId) {
+        setSelectedPatternId(preselectPatternId);
+      }
       setIsSelectEmitterModalOpen(true);
     }
-  }, [openSelectEmitterSignal]);
+  }, [openSelectEmitterSignal, preselectPatternId]);
 
   const handleStartEmission = () => {
     if (!selectedPattern) {
@@ -1957,6 +2020,39 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
 
             <span className="hidden sm:block h-4 w-px bg-slate-200 dark:bg-slate-700/80 mx-0.5" />
 
+            <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800/80 border border-slate-200/90 dark:border-slate-700 glass-chat-tab-bar">
+              <Tooltip content="Modo Clássico: formulário estático tradicional" position="top">
+                <button
+                  type="button"
+                  onClick={() => handleChangeFormLayoutMode('classic')}
+                  className={`h-6 px-2 rounded-md inline-flex items-center gap-1 text-[10px] font-semibold transition-all cursor-pointer ${
+                    !isStackedLayout
+                      ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs glass-chat-tab-active'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <LayoutList size={12} />
+                  <span className="hidden md:inline">Clássico</span>
+                </button>
+              </Tooltip>
+              <Tooltip content="Modo Empilhado: seções se sobrepõem suavemente ao rolar (Stacking Cards)" position="top">
+                <button
+                  type="button"
+                  onClick={() => handleChangeFormLayoutMode('stacked')}
+                  className={`h-6 px-2 rounded-md inline-flex items-center gap-1 text-[10px] font-semibold transition-all cursor-pointer ${
+                    isStackedLayout
+                      ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs glass-chat-tab-active'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <Layers size={12} />
+                  <span className="hidden md:inline">Empilhado</span>
+                </button>
+              </Tooltip>
+            </div>
+
+            <span className="hidden sm:block h-4 w-px bg-slate-200 dark:bg-slate-700/80 mx-0.5" />
+
             <button
               type="button"
               onClick={handleCancelEmissionProcess}
@@ -1969,10 +2065,14 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
         </div>
 
         {/* Conteúdo rolável abaixo do cabeçalho fixo */}
-        <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-5 sm:p-6">
-            <div className="space-y-5">
+        <div
+          ref={formScrollContainerRef}
+          className="relative flex-1 min-h-0 overflow-y-auto custom-scrollbar p-5 sm:p-6"
+        >
+            <div className={isStackedLayout ? 'space-y-4 pb-6' : 'space-y-5'}>
               {/* 1. PRESTADOR TRAVADO (Somente leitura após abrir o processo) */}
-              <div className="p-4 rounded-xl bg-slate-50/90 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3">
+              <div data-step-anchor="0" className="h-0 !mt-0 pointer-events-none" aria-hidden="true" />
+              <div {...getSectionStackProps(0, 'p-4 rounded-xl bg-slate-50/90 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3')}>
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/80 dark:border-slate-700/70">
                   <div className="flex items-center gap-2.5">
                     <span className="w-6 h-6 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border border-indigo-200/80 dark:border-indigo-500/30 flex items-center justify-center shrink-0">
@@ -2034,7 +2134,8 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
               </div>
 
               {/* 2. SEÇÃO - DATA DE INCIDÊNCIA */}
-              <div className="p-4 rounded-xl bg-slate-50/90 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3">
+              <div data-step-anchor="1" className="h-0 !mt-0 pointer-events-none" aria-hidden="true" />
+              <div {...getSectionStackProps(1, 'p-4 rounded-xl bg-slate-50/90 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3')}>
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/80 dark:border-slate-700/70">
                   <div className="flex items-center gap-2.5">
                     <span className="w-6 h-6 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border border-indigo-200/80 dark:border-indigo-500/30 flex items-center justify-center shrink-0">
@@ -2074,8 +2175,9 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
               </div>
 
               {/* 3. SEÇÃO - TOMADOR (DESTINATÁRIO) */}
-              <div className="p-4 rounded-xl bg-slate-50/90 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/80 dark:border-slate-700/70">
+              <div data-step-anchor="2" className="h-0 !mt-0 pointer-events-none" aria-hidden="true" />
+              <div {...getSectionStackProps(2, 'p-4 rounded-xl bg-slate-50/90 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3.5', { splitScroll: true })}>
+                <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/80 dark:border-slate-700/70">
                   <div className="flex items-center gap-2.5">
                     <span className="w-6 h-6 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border border-indigo-200/80 dark:border-indigo-500/30 flex items-center justify-center shrink-0">
                       <Users size={13} />
@@ -2122,6 +2224,7 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                   </div>
                 </div>
 
+                <div className={isStackedLayout ? 'flex-1 min-h-0 overflow-y-auto custom-scrollbar space-y-3.5 pr-1' : 'space-y-3.5'}>
                 {recipientMode === 'linked' ? (
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
                     <div className="lg:col-span-6">
@@ -2132,10 +2235,25 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                         onChange={(val) => applyRecipientSelection(selectedPattern, val, competence)}
                         triggerClassName="glass-chat-field"
                         options={selectedPattern.recipients.map((r) => {
-                          const linkedSvc = selectedPattern.services.find((s) => s.id === r.linked_service_id);
+                          const rLinks = normalizeRecipientLinkedServices(
+                            r.linked_services,
+                            r.linked_service_id,
+                            r.default_amount,
+                            r.default_due_day
+                          );
+                          const primaryLink = rLinks.find((x) => x.is_primary) || rLinks[0];
+                          const linkedSvc = primaryLink
+                            ? selectedPattern.services.find((s) => s.id === primaryLink.service_id)
+                            : undefined;
+                          const suffix =
+                            rLinks.length > 1
+                              ? ` • ${rLinks.length} serviços`
+                              : linkedSvc?.national_code
+                                ? ` • Cód. ${linkedSvc.national_code}`
+                                : '';
                           return {
                             value: r.id,
-                            label: `${r.legal_name} (${formatCpfCnpjDisplay(r.document_number)})${linkedSvc?.national_code ? ` • Cód. ${linkedSvc.national_code}` : ''}`,
+                            label: `${r.legal_name} (${formatCpfCnpjDisplay(r.document_number)})${suffix}`,
                           };
                         })}
                       />
@@ -2209,9 +2327,9 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                   </div>
                 )}
 
-                {/* Linha 2 do Tomador: Município, UF, Governamental e Tipo de Fornecimento */}
+                {/* Linha 2 do Tomador: Município, UF, Governamental, Tipo de Fornecimento e Endereço */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
-                  <div className={recipientMode === 'manual' ? 'lg:col-span-3' : 'lg:col-span-4'}>
+                  <div className="lg:col-span-3">
                     <Input
                       label="Município do Tomador"
                       value={recipientMode === 'linked' ? overrideRecipientCity : manualRecipientCity}
@@ -2240,13 +2358,13 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                       className="glass-chat-field"
                     />
                   </div>
-                  <div className={recipientMode === 'manual' ? 'lg:col-span-3' : 'lg:col-span-3'}>
+                  <div className="lg:col-span-3">
                     <div className="h-10 flex items-center justify-between px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 glass-chat-item">
                       <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">Governamental</span>
                       <Toggle checked={overrideIsGovernmental} onChange={setOverrideIsGovernmental} />
                     </div>
                   </div>
-                  <div className={recipientMode === 'manual' ? 'lg:col-span-3' : 'lg:col-span-4'}>
+                  <div className="lg:col-span-3">
                     <Select
                       label="Tipo de Fornecimento"
                       value={overrideSupplyType}
@@ -2255,8 +2373,8 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                       className="glass-chat-field"
                     />
                   </div>
-                  {recipientMode === 'manual' && (
-                    <div className="lg:col-span-2">
+                  <div className="lg:col-span-2">
+                    {recipientMode === 'manual' ? (
                       <Tooltip content="Preencher e-mail e endereço completo do tomador avulso" position="top">
                         <button
                           type="button"
@@ -2267,9 +2385,164 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                           {showManualAddress ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
                         </button>
                       </Tooltip>
-                    </div>
-                  )}
+                    ) : (
+                      <Tooltip content="Conferir contato e endereço cadastrado no Padrão NFS-e para este tomador" position="top">
+                        <button
+                          type="button"
+                          disabled={!selectedRecipient}
+                          onClick={() => setShowLinkedAddress((prev) => !prev)}
+                          className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed glass-control-pill flex items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <span>Endereço</span>
+                          {showLinkedAddress ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                        </button>
+                      </Tooltip>
+                    )}
+                  </div>
                 </div>
+
+                {/* Dados complementares do Tomador Vinculado (herdados do Padrão NFS-e) */}
+                {recipientMode === 'linked' && showLinkedAddress && selectedRecipient && (
+                  <div className="p-3.5 rounded-xl bg-white/80 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700/80 glass-chat-item space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                          {selectedRecipient.document_type === 'NIF'
+                            ? 'Contato e Endereço no Exterior (Padrão NFS-e)'
+                            : 'Contato e Endereço do Tomador (Padrão NFS-e)'}
+                        </span>
+                        <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-200/80 dark:border-slate-700">
+                          Somente conferência
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowLinkedAddress(false)}
+                        className="text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                      >
+                        Recolher
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <Input
+                        label="E-mail"
+                        value={selectedRecipient.email || '-'}
+                        readOnly
+                        className="glass-chat-field opacity-85"
+                      />
+                      <Input
+                        label="Telefone"
+                        value={selectedRecipient.phone || '-'}
+                        readOnly
+                        className="glass-chat-field opacity-85"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                      <div className="sm:col-span-3">
+                        <Input
+                          label={selectedRecipient.document_type === 'NIF' ? 'Cód. Postal' : 'CEP'}
+                          value={
+                            selectedRecipient.document_type === 'NIF'
+                              ? selectedRecipient.foreign_postal_code || '-'
+                              : selectedRecipient.zip_code
+                                ? formatCepDisplay(selectedRecipient.zip_code)
+                                : '-'
+                          }
+                          readOnly
+                          className="glass-chat-field opacity-85"
+                        />
+                      </div>
+                      <div className="sm:col-span-5">
+                        <Input
+                          label="Logradouro"
+                          value={selectedRecipient.street || '-'}
+                          readOnly
+                          className="glass-chat-field opacity-85"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <Input
+                          label="Número"
+                          value={selectedRecipient.street_number || '-'}
+                          readOnly
+                          className="glass-chat-field opacity-85"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <Input
+                          label="Complemento"
+                          value={selectedRecipient.complement || '-'}
+                          readOnly
+                          className="glass-chat-field opacity-85"
+                        />
+                      </div>
+                    </div>
+
+                    {selectedRecipient.document_type === 'NIF' ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                        <div className="sm:col-span-4">
+                          <Input
+                            label="Bairro"
+                            value={selectedRecipient.neighborhood || '-'}
+                            readOnly
+                            className="glass-chat-field opacity-85"
+                          />
+                        </div>
+                        <div className="sm:col-span-4">
+                          <Input
+                            label="Estado / Província / Região"
+                            value={selectedRecipient.foreign_state_province || '-'}
+                            readOnly
+                            className="glass-chat-field opacity-85"
+                          />
+                        </div>
+                        <div className="sm:col-span-4">
+                          <Input
+                            label="País"
+                            value={
+                              selectedRecipient.foreign_country
+                                ? `${selectedRecipient.foreign_country}${selectedRecipient.foreign_country_code ? ` (${selectedRecipient.foreign_country_code})` : ''}`
+                                : '-'
+                            }
+                            readOnly
+                            className="glass-chat-field opacity-85"
+                          />
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                        <div className="sm:col-span-4">
+                          <Input
+                            label="Bairro"
+                            value={selectedRecipient.neighborhood || '-'}
+                            readOnly
+                            className="glass-chat-field opacity-85"
+                          />
+                        </div>
+                        <div className="sm:col-span-4">
+                          <Input
+                            label="Município / UF"
+                            value={
+                              [selectedRecipient.city, selectedRecipient.state].filter(Boolean).join('/') || '-'
+                            }
+                            readOnly
+                            className="glass-chat-field opacity-85"
+                          />
+                        </div>
+                        <div className="sm:col-span-4">
+                          <Input
+                            label="Código IBGE"
+                            value={selectedRecipient.ibge_code || '-'}
+                            readOnly
+                            className="glass-chat-field opacity-85 font-mono"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Dados complementares do Tomador Avulso (Contato + Endereço) */}
                 {recipientMode === 'manual' && showManualAddress && (
@@ -2550,10 +2823,12 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                     </div>
                   </div>
                 </div>
+                </div>
               </div>
 
               {/* 4. SEÇÃO - SERVIÇO */}
-              <div className="p-4 rounded-xl bg-slate-50/90 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3.5">
+              <div data-step-anchor="3" className="h-0 !mt-0 pointer-events-none" aria-hidden="true" />
+              <div {...getSectionStackProps(3, 'p-4 rounded-xl bg-slate-50/90 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3.5')}>
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/80 dark:border-slate-700/70">
                   <div className="flex items-center gap-2.5">
                     <span className="w-6 h-6 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border border-indigo-200/80 dark:border-indigo-500/30 flex items-center justify-center shrink-0">
@@ -2568,48 +2843,117 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
-                  <div className="lg:col-span-6">
-                    <Select
-                      label="Serviço do Padrão *"
-                      value={selectedServiceId}
-                      className="glass-chat-field"
-                      onChange={(e) => {
-                        const newServiceId = e.target.value;
-                        setSelectedServiceId(newServiceId);
-                        setDescriptionTouched(false);
-                        const chosenSvc = selectedPattern.services.find((s) => s.id === newServiceId) || null;
-                        applyServiceTaxDefaults(chosenSvc);
-                        if (chosenSvc?.iss_operation_nature === 'exportacao') {
-                          setOverrideIsServiceExport(true);
-                        }
-                        if (
-                          chosenSvc?.default_amount !== null &&
-                          chosenSvc?.default_amount !== undefined &&
-                          (grossAmount === null || grossAmount === 0)
-                        ) {
-                          setGrossAmount(Number(chosenSvc.default_amount));
-                        }
-                      }}
-                      options={selectedPattern.services.map((s) => ({
-                        value: s.id,
-                        label: `${s.national_code || 'Sem cód.'}${s.service_title ? ` - ${s.service_title}` : ''}`,
-                      }))}
-                    />
-                  </div>
-                  <div className="lg:col-span-3">
-                    <div className="h-10 flex items-center justify-between px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 glass-chat-item">
-                      <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">Exportação Serviço</span>
-                      <Toggle checked={overrideIsServiceExport} onChange={setOverrideIsServiceExport} />
-                    </div>
-                  </div>
-                  <div className="lg:col-span-3">
-                    <div className="h-10 flex items-center justify-between px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 glass-chat-item">
-                      <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">Uso e Consumo</span>
-                      <Toggle checked={overrideIsUseConsumption} onChange={setOverrideIsUseConsumption} />
-                    </div>
-                  </div>
-                </div>
+                {(() => {
+                  const activeRecLinks =
+                    recipientMode === 'linked' && selectedRecipient
+                      ? normalizeRecipientLinkedServices(
+                          selectedRecipient.linked_services,
+                          selectedRecipient.linked_service_id,
+                          selectedRecipient.default_amount,
+                          selectedRecipient.default_due_day
+                        )
+                      : [];
+
+                  const handleSelectEmissionService = (newServiceId: string) => {
+                    setSelectedServiceId(newServiceId);
+                    setDescriptionTouched(false);
+                    const chosenSvc = selectedPattern.services.find((s) => s.id === newServiceId) || null;
+                    applyServiceTaxDefaults(chosenSvc);
+                    if (chosenSvc?.iss_operation_nature === 'exportacao') {
+                      setOverrideIsServiceExport(true);
+                    }
+                    const matchedLink = activeRecLinks.find((l) => l.service_id === newServiceId);
+                    if (matchedLink) {
+                      if (matchedLink.default_amount !== null && matchedLink.default_amount !== undefined) {
+                        setGrossAmount(Number(matchedLink.default_amount));
+                      } else if (chosenSvc?.default_amount !== null && chosenSvc?.default_amount !== undefined) {
+                        setGrossAmount(Number(chosenSvc.default_amount));
+                      }
+                      if (matchedLink.default_due_day) {
+                        setDueDate(suggestDueDateFromDay(competence, matchedLink.default_due_day));
+                      }
+                    } else if (
+                      chosenSvc?.default_amount !== null &&
+                      chosenSvc?.default_amount !== undefined &&
+                      (grossAmount === null || grossAmount === 0)
+                    ) {
+                      setGrossAmount(Number(chosenSvc.default_amount));
+                    }
+                  };
+
+                  return (
+                    <>
+                      {activeRecLinks.length > 1 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mr-1">
+                            Vinculados ao tomador:
+                          </span>
+                          {activeRecLinks.map((lnk) => {
+                            const svcObj = selectedPattern.services.find((s) => s.id === lnk.service_id);
+                            if (!svcObj) return null;
+                            const isCurrent = selectedServiceId === lnk.service_id;
+                            return (
+                              <button
+                                key={lnk.service_id}
+                                type="button"
+                                onClick={() => handleSelectEmissionService(lnk.service_id)}
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-all cursor-pointer ${
+                                  isCurrent
+                                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-indigo-300 dark:hover:border-indigo-500/50 hover:bg-indigo-50/60 dark:hover:bg-indigo-500/10'
+                                }`}
+                              >
+                                <span className="font-mono text-[10px] opacity-85">{svcObj.national_code}</span>
+                                <span className="truncate max-w-[160px]">{svcObj.service_title}</span>
+                                {lnk.default_amount !== null && lnk.default_amount !== undefined && (
+                                  <span
+                                    className={`text-[10px] font-mono ${
+                                      isCurrent ? 'text-indigo-100' : 'text-emerald-600 dark:text-emerald-400'
+                                    }`}
+                                  >
+                                    {formatCurrencyBRL(lnk.default_amount)}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
+                        <div className="lg:col-span-6">
+                          <Select
+                            label="Serviço do Padrão *"
+                            value={selectedServiceId}
+                            className="glass-chat-field"
+                            onChange={(e) => handleSelectEmissionService(e.target.value)}
+                            options={selectedPattern.services.map((s) => {
+                              const isLinkedToRec = activeRecLinks.some((l) => l.service_id === s.id);
+                              return {
+                                value: s.id,
+                                label: `${s.national_code || 'Sem cód.'}${s.service_title ? ` - ${s.service_title}` : ''}${
+                                  isLinkedToRec && activeRecLinks.length > 1 ? ' ★' : ''
+                                }`,
+                              };
+                            })}
+                          />
+                        </div>
+                        <div className="lg:col-span-3">
+                          <div className="h-10 flex items-center justify-between px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 glass-chat-item">
+                            <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">Exportação Serviço</span>
+                            <Toggle checked={overrideIsServiceExport} onChange={setOverrideIsServiceExport} />
+                          </div>
+                        </div>
+                        <div className="lg:col-span-3">
+                          <div className="h-10 flex items-center justify-between px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 glass-chat-item">
+                            <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">Uso e Consumo</span>
+                            <Toggle checked={overrideIsUseConsumption} onChange={setOverrideIsUseConsumption} />
+                          </div>
+                        </div>
+                      </div>
+                    </>
+                  );
+                })()}
 
                 {/* Bloco Condicional: Exportação de Serviços (comExt) */}
                 {isExportOperation && selectedService && (
@@ -2676,7 +3020,8 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
               </div>
 
                 {/* Seção: Valores */}
-                <div className="p-4 rounded-xl bg-slate-50/90 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3">
+                <div data-step-anchor="4" className="h-0 !mt-0 pointer-events-none" aria-hidden="true" />
+                <div {...getSectionStackProps(4, 'p-4 rounded-xl bg-slate-50/90 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3')}>
                   <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/80 dark:border-slate-700/70">
                     <div className="flex items-center gap-2.5">
                       <span className="w-6 h-6 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-200/80 dark:border-emerald-500/30 flex items-center justify-center shrink-0">
@@ -2732,7 +3077,8 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                 </div>
 
                 {/* Descrição com tags já resolvidas + Informações Complementares */}
-                <div className="p-4 rounded-xl bg-slate-50/90 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3">
+                <div data-step-anchor="5" className="h-0 !mt-0 pointer-events-none" aria-hidden="true" />
+                <div {...getSectionStackProps(5, 'p-4 rounded-xl bg-slate-50/90 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3')}>
                   <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/80 dark:border-slate-700/70">
                     <div className="flex items-center gap-2.5">
                       <span className="w-6 h-6 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border border-indigo-200/80 dark:border-indigo-500/30 flex items-center justify-center shrink-0">
@@ -2787,55 +3133,94 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                   />
                 </div>
 
-                {/* Seção: Cálculos e Impostos (expandida por padrão) */}
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden bg-white dark:bg-slate-900/60 glass-card-inset">
-                  <button
-                    type="button"
-                    aria-expanded={showAdvancedTaxes}
-                    onClick={() => setShowAdvancedTaxes(!showAdvancedTaxes)}
-                    className="w-full px-4 py-3 flex items-center justify-between gap-3 bg-slate-50/95 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                  >
-                    <div className="flex items-center gap-2.5 text-left">
-                      <span className="w-7 h-7 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border border-indigo-200/80 dark:border-indigo-500/30 flex items-center justify-center shrink-0">
-                        <Calculator size={14} />
-                      </span>
-                      <div>
-                        <span className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-100 block">
-                          Cálculos e Impostos
+                {/* Seção: Cálculos e Impostos (folha empilhada com cabeçalho congelado e conteúdo rolante no modo Empilhado) */}
+                <div data-step-anchor="6" className="h-0 !mt-0 pointer-events-none" aria-hidden="true" />
+                <div
+                  {...getSectionStackProps(
+                    6,
+                    isStackedLayout
+                      ? 'rounded-xl border border-slate-200 dark:border-slate-800 h-[calc(100dvh-16.5rem)]'
+                      : 'rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden bg-white dark:bg-slate-900/60 glass-card-inset',
+                    { splitScroll: true }
+                  )}
+                >
+                  {isStackedLayout ? (
+                    <div className="shrink-0 w-full px-4 py-3 flex items-center justify-between gap-3 bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-800">
+                      <div className="flex items-center gap-2.5 text-left">
+                        <span className="w-7 h-7 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border border-indigo-200/80 dark:border-indigo-500/30 flex items-center justify-center shrink-0">
+                          <Calculator size={14} />
                         </span>
-                        <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400">
-                          ISSQN, IRRF, CSRF, INSS e IBS/CBS — bases, alíquotas e valores calculados
+                        <div>
+                          <span className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-100 block">
+                            Cálculos e Impostos
+                          </span>
+                          <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400">
+                            ISSQN, IRRF, CSRF, INSS e IBS/CBS — bases, alíquotas e valores calculados
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-500/30">
+                          ISSQN: {formatCurrencyBRL(taxSummary.issAmount)}
+                        </span>
+                        <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-200/70 dark:border-rose-500/30">
+                          Retenções: {formatCurrencyBRL(taxSummary.totalFederalRetained)}
                         </span>
                       </div>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-500/30">
-                        ISSQN: {formatCurrencyBRL(taxSummary.issAmount)}
-                      </span>
-                      <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-200/70 dark:border-rose-500/30">
-                        Retenções: {formatCurrencyBRL(taxSummary.totalFederalRetained)}
-                      </span>
-                      <span className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-500 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
-                        <ChevronDown
-                          size={15}
-                          className={`transition-transform duration-300 ease-in-out ${
-                            showAdvancedTaxes ? 'rotate-180' : 'rotate-0'
-                          }`}
-                        />
-                      </span>
-                    </div>
-                  </button>
+                  ) : (
+                    <button
+                      type="button"
+                      aria-expanded={showAdvancedTaxes}
+                      onClick={() => setShowAdvancedTaxes(!showAdvancedTaxes)}
+                      className="w-full px-4 py-3 flex items-center justify-between gap-3 bg-slate-50/95 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2.5 text-left">
+                        <span className="w-7 h-7 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border border-indigo-200/80 dark:border-indigo-500/30 flex items-center justify-center shrink-0">
+                          <Calculator size={14} />
+                        </span>
+                        <div>
+                          <span className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-100 block">
+                            Cálculos e Impostos
+                          </span>
+                          <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400">
+                            ISSQN, IRRF, CSRF, INSS e IBS/CBS — bases, alíquotas e valores calculados
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-500/30">
+                          ISSQN: {formatCurrencyBRL(taxSummary.issAmount)}
+                        </span>
+                        <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-200/70 dark:border-rose-500/30">
+                          Retenções: {formatCurrencyBRL(taxSummary.totalFederalRetained)}
+                        </span>
+                        <span className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-500 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                          <ChevronDown
+                            size={15}
+                            className={`transition-transform duration-300 ease-in-out ${
+                              showAdvancedTaxes ? 'rotate-180' : 'rotate-0'
+                            }`}
+                          />
+                        </span>
+                      </div>
+                    </button>
+                  )}
 
                   <div
-                    aria-hidden={!showAdvancedTaxes}
-                    className={`grid transition-[grid-template-rows,opacity] duration-300 ease-in-out ${
-                      showAdvancedTaxes
-                        ? 'grid-rows-[1fr] opacity-100'
-                        : 'grid-rows-[0fr] opacity-0 pointer-events-none'
-                    }`}
+                    aria-hidden={!isStackedLayout && !showAdvancedTaxes}
+                    className={
+                      isStackedLayout
+                        ? 'flex-1 min-h-0 overflow-y-auto custom-scrollbar'
+                        : `grid transition-[grid-template-rows,opacity] duration-300 ease-in-out ${
+                            showAdvancedTaxes
+                              ? 'grid-rows-[1fr] opacity-100'
+                              : 'grid-rows-[0fr] opacity-0 pointer-events-none'
+                          }`
+                    }
                   >
-                    <div className="overflow-hidden">
-                      <div className="p-4 space-y-4 border-t border-slate-200 dark:border-slate-800">
+                    <div className={isStackedLayout ? '' : 'overflow-hidden'}>
+                      <div className={`p-4 space-y-4 ${isStackedLayout ? 'pb-32' : 'border-t border-slate-200 dark:border-slate-800'}`}>
                       {/* SUBCARD 1: ISSQN */}
                       <div className="p-3.5 rounded-xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 glass-card-inset space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/80 dark:border-slate-700/70">
@@ -3428,8 +3813,14 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                   </div>
                 </div>
 
-                {/* Resumo de Totais + Ações */}
-                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 glass-card-inset flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                {/* Resumo de Totais + Ações (100% opaco e posicionado mais abaixo no modo Empilhado) */}
+                <div
+                  className={
+                    isStackedLayout
+                      ? 'relative z-[45] !mt-24 p-4 rounded-xl !bg-white dark:!bg-slate-900 border border-slate-200/95 dark:border-slate-700/90 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-[0_-10px_28px_rgba(15,23,42,0.08),0_12px_28px_rgba(15,23,42,0.04)] dark:shadow-[0_-14px_36px_rgba(0,0,0,0.72),0_14px_32px_rgba(0,0,0,0.5)]'
+                      : 'p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 glass-card-inset flex flex-col lg:flex-row lg:items-center justify-between gap-4'
+                  }
+                >
                   <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-4 text-xs flex-1">
                     <div>
                       <span className="text-slate-500 dark:text-slate-400 block">Valor Bruto</span>
@@ -3587,6 +3978,36 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                   </button>
                 </Tooltip>
               )}
+              <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800/80 border border-slate-200/90 dark:border-slate-700 glass-chat-tab-bar">
+                <Tooltip content="Visualizar em tabela" position="top">
+                  <button
+                    type="button"
+                    aria-label="Visualizar em tabela"
+                    onClick={() => handleChangeInvoiceViewMode('table')}
+                    className={`w-7 h-7 rounded-md inline-flex items-center justify-center transition-all cursor-pointer ${
+                      invoiceViewMode === 'table'
+                        ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs glass-chat-tab-active'
+                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    <Table2 size={14} />
+                  </button>
+                </Tooltip>
+                <Tooltip content="Visualizar em cards" position="top">
+                  <button
+                    type="button"
+                    aria-label="Visualizar em cards"
+                    onClick={() => handleChangeInvoiceViewMode('cards')}
+                    className={`w-7 h-7 rounded-md inline-flex items-center justify-center transition-all cursor-pointer ${
+                      invoiceViewMode === 'cards'
+                        ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs glass-chat-tab-active'
+                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    <LayoutGrid size={14} />
+                  </button>
+                </Tooltip>
+              </div>
               <div className="w-full sm:w-64">
                 <Input
                   placeholder="Buscar tomador, CNPJ, nota..."
@@ -3607,10 +4028,74 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
             <div className="px-6 py-12 text-center text-xs text-slate-500 dark:text-slate-400 rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-900 glass-table-empty shadow-sm">
               Nenhuma NFS-e registrada ainda. Clique em <strong>Emitir Nova NFS-e</strong> no cabeçalho para começar.
             </div>
+          ) : invoiceViewMode === 'cards' ? (
+            <div className="space-y-3">
+              {/* Filtro rápido por status (a tabela usa os filtros por coluna) */}
+              <div className="flex items-center gap-1.5 overflow-x-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none] pb-0.5">
+                {STATUS_FILTER_OPTIONS.map((opt) => {
+                  const isActive = tableFilters.statuses.includes(opt.value);
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() =>
+                        setTableFilters((prev) => ({
+                          ...prev,
+                          statuses: isActive
+                            ? prev.statuses.filter((s) => s !== opt.value)
+                            : [...prev.statuses, opt.value],
+                        }))
+                      }
+                      className={`shrink-0 h-7 px-3 rounded-full border text-[11px] font-semibold transition-colors cursor-pointer ${
+                        isActive
+                          ? opt.activeClass
+                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {filteredInvoices.length === 0 ? (
+                <div className="px-6 py-12 text-center text-xs text-slate-500 dark:text-slate-400 rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-900 glass-table-empty shadow-sm space-y-2">
+                  <p>Nenhuma NFS-e encontrada para os filtros selecionados.</p>
+                  {totalActiveTableFilters > 0 && (
+                    <button
+                      type="button"
+                      onClick={resetAllTableFilters}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-500/15 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 transition-colors cursor-pointer"
+                    >
+                      Limpar todos os filtros
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <NfseInvoiceCardList
+                  invoices={filteredInvoices}
+                  patterns={patterns}
+                  clients={clients}
+                  transmittingInvoiceId={transmittingInvoiceId}
+                  loadingDanfseId={loadingDanfseId}
+                  onQuickTransmit={(item) => void handleQuickTransmitInvoice(item)}
+                  onPreview={setPreviewInvoice}
+                  onDownloadPdf={(item) => void handleOpenDanfsePdf(item)}
+                  onDownloadXml={(path, label, fileName) => void handleOpenStoredFile(path, label, fileName)}
+                  onEditDraft={(item) => populateFormFromInvoice(item, 'edit_draft')}
+                  onClone={(item) => populateFormFromInvoice(item, 'clone')}
+                  onDeleteDraft={setDeleteDraftTarget}
+                  onCancelInvoice={setCancelTarget}
+                  onShowIntermediary={(invoiceNumberLabel, party) =>
+                    setIntermediaryPreview({ invoiceNumberLabel, party })
+                  }
+                />
+              )}
+            </div>
           ) : (
-            <div className="overflow-x-auto custom-scrollbar pb-4">
+            <div className="overflow-auto [&::-webkit-scrollbar]:hidden [&::-webkit-scrollbar]:w-0 [&::-webkit-scrollbar]:h-0 [-ms-overflow-style:none] [scrollbar-width:none] max-h-[calc(100dvh-16.5rem)] md:max-h-[calc(100dvh-17.5rem)] min-h-[320px] pb-4">
               <table className="w-full text-left border-separate border-spacing-y-2">
-                <thead className="bg-slate-50/90 dark:bg-slate-900/90 backdrop-blur-md glass-table-head text-slate-800 dark:text-slate-100 uppercase font-medium text-xs sticky top-0 z-[40] shadow-sm">
+                <thead className="bg-slate-50/95 dark:bg-slate-900/95 backdrop-blur-md glass-table-head text-slate-800 dark:text-slate-100 uppercase font-medium text-xs sticky top-0 z-[40] shadow-sm">
                   <tr>
                     {/* == NFS-e / DPS == */}
                     {(() => {
@@ -4096,42 +4581,13 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                   </tr>
                 ) : (
                   filteredInvoices.map((inv) => {
-                  const statusCfg = STATUS_BADGE_MAP[inv.status] || STATUS_BADGE_MAP.rascunho;
-                  const invPattern = patterns.find((p) => p.id === inv.pattern_id);
-                  const invClient = clients.find((c) => c.id === inv.client_id);
-                  const emitterCity = invPattern?.emitter_city || invClient?.city || '';
-                  const emitterState = invPattern?.emitter_state || invClient?.state || '';
-                  const emitterCityUf = [emitterCity, emitterState].filter(Boolean).join('/');
-
-                  const linkedRec = inv.recipient_id
-                    ? invPattern?.recipients.find((r) => r.id === inv.recipient_id)
-                    : undefined;
-                  const manualRec = inv.payload_snapshot?.manual_recipient;
-                  const recCity = linkedRec?.city || manualRec?.city || '';
-                  const recState = linkedRec?.state || manualRec?.state || '';
-                  const recForeignCountry = linkedRec?.foreign_country || manualRec?.foreign_country || '';
-                  const recIsForeign =
-                    linkedRec?.document_type === 'NIF' ||
-                    manualRec?.document_type === 'NIF' ||
-                    Boolean(recForeignCountry);
-                  const recipientCityUf = recIsForeign
-                    ? [recCity, recForeignCountry].filter(Boolean).join(' - ')
-                    : [recCity, recState].filter(Boolean).join('/');
-
-                  const formattedNfseNum = inv.nfse_number
-                    ? /^\d+$/.test(String(inv.nfse_number).trim())
-                      ? String(inv.nfse_number).trim().padStart(6, '0')
-                      : String(inv.nfse_number).trim()
-                    : null;
-
-                  const rawRowInterm =
-                    inv.payload_snapshot?.intermediary ||
-                    (linkedRec?.has_intermediary ? linkedRec.intermediary_data : null) ||
-                    (invPattern?.has_intermediary ? invPattern.intermediary_data : null);
-                  const rowIntermediary =
-                    rawRowInterm && String(rawRowInterm.legal_name || '').trim()
-                      ? normalizeNfsePartyInfo(rawRowInterm)
-                      : null;
+                  const statusCfg = NFSE_STATUS_BADGE_MAP[inv.status] || NFSE_STATUS_BADGE_MAP.rascunho;
+                  const {
+                    emitterCityUf,
+                    recipientCityUf,
+                    formattedNfseNum,
+                    intermediary: rowIntermediary,
+                  } = resolveNfseInvoiceRowInfo(inv, patterns, clients);
 
                   return (
                     <tr
@@ -4212,18 +4668,10 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
                         {formatCurrencyBRL(inv.net_amount)}
                       </td>
                       <td className="px-4 py-3.5 whitespace-nowrap border-y border-slate-200/80 dark:border-slate-800/80 group-hover:border-slate-300 dark:group-hover:border-slate-700/80 transition-colors">
-                        {inv.status === 'rejeitada' && inv.error_message ? (
-                          <Tooltip content={inv.error_message} position="top">
-                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border cursor-help ${statusCfg.className}`}>
-                              <AlertTriangle size={11} />
-                              {statusCfg.label}
-                            </span>
-                          </Tooltip>
-                        ) : (
-                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${statusCfg.className}`}>
-                            {statusCfg.label}
-                          </span>
-                        )}
+                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${statusCfg.className}`}>
+                          {inv.status === 'rejeitada' && <AlertTriangle size={11} />}
+                          {statusCfg.label}
+                        </span>
                       </td>
                       <td className="px-4 py-3.5 whitespace-nowrap text-right rounded-r-xl border-y border-r border-slate-200/80 dark:border-slate-800/80 group-hover:border-slate-300 dark:group-hover:border-slate-700/80 transition-colors">
                         <NfseInvoiceActionMenu
@@ -4941,7 +5389,26 @@ export const NfseEmitterTab: React.FC<NfseEmitterTabProps> = ({
         size="md"
         backdropClassName="bg-slate-950/15 dark:bg-slate-950/35 backdrop-blur-sm"
         footerClassName="glass-card-inset"
-        title="Cancelar NFS-e"
+        title={
+          <div className="flex items-center gap-3">
+            <div className="p-2 bg-slate-50 dark:bg-slate-800/50 glass-control-pill border border-slate-100 dark:border-slate-700/50 rounded-lg flex-shrink-0 shadow-sm">
+              <XCircle size={18} className="text-rose-500 dark:text-rose-400" />
+            </div>
+            <div className="flex flex-col">
+              <h1 className="text-xs sm:text-sm font-black text-slate-500 dark:text-slate-400 tracking-[0.3em] uppercase leading-none">
+                Cancelar NFS-e
+              </h1>
+              <div className="h-0.5 w-6 bg-rose-500/30 dark:bg-rose-400/20 mt-1.5 rounded-full" />
+              <span className="text-[11px] text-slate-400 dark:text-slate-400 font-medium mt-1 tracking-tight">
+                {cancelTarget
+                  ? cancelTarget.nfse_number
+                    ? `NFS-e nº ${/^\d+$/.test(String(cancelTarget.nfse_number).trim()) ? String(cancelTarget.nfse_number).trim().padStart(6, '0') : cancelTarget.nfse_number} • Competência ${cancelTarget.competence}`
+                    : `DPS ${cancelTarget.dps_series}/${cancelTarget.dps_number ?? '-'} • Competência ${cancelTarget.competence}`
+                  : 'Registro de evento de cancelamento (e101101) na Sefin Nacional.'}
+              </span>
+            </div>
+          </div>
+        }
         footer={
           <div className="flex justify-end gap-2 w-full">
             <Button

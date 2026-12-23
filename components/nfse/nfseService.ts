@@ -1,4 +1,5 @@
 import { supabase } from '../../utils/supabaseClient';
+import { toTitleCase } from '../../utils/stringUtils';
 import { Client } from '../../types';
 import {
   NfseCertificateRecord,
@@ -7,6 +8,7 @@ import {
   NfseRecipient,
   NfseServiceItem,
   normalizeNfsePartyInfo,
+  normalizeRecipientLinkedServices,
 } from './nfseTypes';
 import { normalizeDocumentDigits } from './nfseCalculations';
 
@@ -65,10 +67,10 @@ export async function lookupAddressByCep(rawCep: string): Promise<CepAddressLook
       if (data?.localidade || data?.uf) {
         return {
           zipCode: digits,
-          street: String(data.logradouro || '').trim(),
-          complement: String(data.complemento || '').trim(),
-          neighborhood: String(data.bairro || '').trim(),
-          city: String(data.localidade || '').trim(),
+          street: toTitleCase(String(data.logradouro || '').trim()),
+          complement: toTitleCase(String(data.complemento || '').trim()),
+          neighborhood: toTitleCase(String(data.bairro || '').trim()),
+          city: toTitleCase(String(data.localidade || '').trim()),
           state: String(data.uf || '').trim().toUpperCase(),
           ibge: String(data.ibge || '').replace(/\D/g, '').slice(0, 7),
         };
@@ -89,10 +91,10 @@ export async function lookupAddressByCep(rawCep: string): Promise<CepAddressLook
   const fb = await fallbackRes.json();
   return {
     zipCode: digits,
-    street: String(fb.street || '').trim(),
+    street: toTitleCase(String(fb.street || '').trim()),
     complement: '',
-    neighborhood: String(fb.neighborhood || '').trim(),
-    city: String(fb.city || '').trim(),
+    neighborhood: toTitleCase(String(fb.neighborhood || '').trim()),
+    city: toTitleCase(String(fb.city || '').trim()),
     state: String(fb.state || '').trim().toUpperCase(),
     ibge: '',
   };
@@ -216,10 +218,18 @@ export async function fetchNfsePatterns(orgId: string): Promise<NfsePattern[]> {
   const recipientsByPattern = new Map<string, NfseRecipient[]>();
   (recipientsRes.data || []).forEach((r: any) => {
     const list = recipientsByPattern.get(r.pattern_id) || [];
+    const normalizedLinked = normalizeRecipientLinkedServices(
+      r.linked_services,
+      r.linked_service_id || null,
+      r.default_amount !== null && r.default_amount !== undefined ? Number(r.default_amount) : null,
+      r.default_due_day !== null && r.default_due_day !== undefined ? Number(r.default_due_day) : null
+    );
+    const primaryLink = normalizedLinked.find((x) => x.is_primary) || normalizedLinked[0] || null;
     list.push({
       id: r.id,
       pattern_id: r.pattern_id,
-      linked_service_id: r.linked_service_id || null,
+      linked_service_id: primaryLink?.service_id || r.linked_service_id || null,
+      linked_services: normalizedLinked,
       document_type: r.document_type || 'CNPJ',
       document_number: r.document_number || '',
       legal_name: r.legal_name || '',
@@ -486,49 +496,69 @@ export async function saveNfsePattern(params: {
     if (upsertSvcErr) throw upsertSvcErr;
   }
 
-  // Sincronizar Tomadores (1 ou +) vinculados ao serviço desejado
+  // Sincronizar Tomadores (1 ou +) vinculados a 1 ou mais serviços desejados
   const validServiceIdSet = new Set(keptServiceIds);
-  const validRecipients = pattern.recipients.map((rec) => ({
-    id: rec.id || generateUuid(),
-    org_id: pattern.org_id,
-    pattern_id: patternId,
-    linked_service_id: rec.linked_service_id && validServiceIdSet.has(rec.linked_service_id)
-      ? rec.linked_service_id
-      : null,
-    document_type: rec.document_type || 'CNPJ',
-    document_number: rec.document_type === 'NIF'
-      ? rec.document_number.trim()
-      : normalizeDocumentDigits(rec.document_number),
-    legal_name: rec.legal_name.trim(),
-    email: rec.email.trim() || null,
-    phone: rec.phone.trim() || null,
-    zip_code: normalizeDocumentDigits(rec.zip_code) || null,
-    street: rec.street.trim() || null,
-    street_number: rec.street_number.trim() || null,
-    complement: rec.complement.trim() || null,
-    neighborhood: rec.neighborhood.trim() || null,
-    city: rec.city.trim() || null,
-    state: rec.state.trim().toUpperCase() || null,
-    ibge_code: rec.ibge_code.trim() || null,
-    foreign_postal_code: rec.foreign_postal_code.trim() || null,
-    foreign_state_province: rec.foreign_state_province.trim() || null,
-    foreign_country: rec.foreign_country.trim() || null,
-    foreign_country_code: rec.foreign_country_code?.trim().toUpperCase().slice(0, 2) || null,
-    no_nif_reason: rec.no_nif_reason?.trim() || null,
-    municipal_registration: rec.municipal_registration.trim() || null,
-    is_service_export: Boolean(rec.is_service_export),
-    is_governmental: Boolean(rec.is_governmental),
-    is_use_consumption: Boolean(rec.is_use_consumption),
-    supply_type: rec.supply_type || 'prestacao_servico',
-    ind_dest: rec.ind_dest || '0',
-    ibs_cbs_dest: rec.ind_dest === '1' && rec.ibs_cbs_dest ? rec.ibs_cbs_dest : null,
-    has_intermediary: Boolean(rec.has_intermediary),
-    intermediary_data: rec.has_intermediary && rec.intermediary_data ? rec.intermediary_data : null,
-    default_amount: rec.default_amount !== null && rec.default_amount !== undefined ? Number(rec.default_amount) : null,
-    default_due_day: rec.default_due_day ? Number(rec.default_due_day) : null,
-    auto_send_email: Boolean(rec.auto_send_email),
-    updated_at: new Date().toISOString(),
-  }));
+  const validRecipients = pattern.recipients.map((rec) => {
+    const cleanedLinked = normalizeRecipientLinkedServices(
+      rec.linked_services,
+      rec.linked_service_id,
+      rec.default_amount,
+      rec.default_due_day
+    ).filter((item) => validServiceIdSet.has(item.service_id));
+    if (cleanedLinked.length > 0 && !cleanedLinked.some((x) => x.is_primary)) {
+      cleanedLinked[0].is_primary = true;
+    }
+    const primaryLink = cleanedLinked.find((x) => x.is_primary) || cleanedLinked[0] || null;
+
+    return {
+      id: rec.id || generateUuid(),
+      org_id: pattern.org_id,
+      pattern_id: patternId,
+      linked_service_id: primaryLink ? primaryLink.service_id : null,
+      linked_services: cleanedLinked,
+      document_type: rec.document_type || 'CNPJ',
+      document_number: rec.document_type === 'NIF'
+        ? rec.document_number.trim()
+        : normalizeDocumentDigits(rec.document_number),
+      legal_name: rec.legal_name.trim(),
+      email: rec.email.trim() || null,
+      phone: rec.phone.trim() || null,
+      zip_code: normalizeDocumentDigits(rec.zip_code) || null,
+      street: rec.street.trim() || null,
+      street_number: rec.street_number.trim() || null,
+      complement: rec.complement.trim() || null,
+      neighborhood: rec.neighborhood.trim() || null,
+      city: rec.city.trim() || null,
+      state: rec.state.trim().toUpperCase() || null,
+      ibge_code: rec.ibge_code.trim() || null,
+      foreign_postal_code: rec.foreign_postal_code.trim() || null,
+      foreign_state_province: rec.foreign_state_province.trim() || null,
+      foreign_country: rec.foreign_country.trim() || null,
+      foreign_country_code: rec.foreign_country_code?.trim().toUpperCase().slice(0, 2) || null,
+      no_nif_reason: rec.no_nif_reason?.trim() || null,
+      municipal_registration: rec.municipal_registration.trim() || null,
+      is_service_export: Boolean(rec.is_service_export),
+      is_governmental: Boolean(rec.is_governmental),
+      is_use_consumption: Boolean(rec.is_use_consumption),
+      supply_type: rec.supply_type || 'prestacao_servico',
+      ind_dest: rec.ind_dest || '0',
+      ibs_cbs_dest: rec.ind_dest === '1' && rec.ibs_cbs_dest ? rec.ibs_cbs_dest : null,
+      has_intermediary: Boolean(rec.has_intermediary),
+      intermediary_data: rec.has_intermediary && rec.intermediary_data ? rec.intermediary_data : null,
+      default_amount: primaryLink
+        ? primaryLink.default_amount
+        : rec.default_amount !== null && rec.default_amount !== undefined
+          ? Number(rec.default_amount)
+          : null,
+      default_due_day: primaryLink
+        ? primaryLink.default_due_day
+        : rec.default_due_day
+          ? Number(rec.default_due_day)
+          : null,
+      auto_send_email: Boolean(rec.auto_send_email),
+      updated_at: new Date().toISOString(),
+    };
+  });
 
   const keptRecipientIds = validRecipients.map((r) => r.id);
   const { data: existingRecipients } = await db
