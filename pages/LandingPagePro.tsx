@@ -45,6 +45,7 @@ import {
 import { TenantOnboardingModal, PlanDetails } from '../components/TenantOnboardingModal';
 import { ConsultantContactModal } from '../components/ConsultantContactModal';
 import { Tooltip } from '../components/ui/Tooltip';
+import { ContadoorLogo } from '../components/ContadoorLogo';
 import { LegalModal, LegalTabType } from '../components/lgpd/LegalModal';
 import { CookieBanner } from '../components/lgpd/CookieBanner';
 import { LANDING_PLANS, PlanItem, PlansSection } from '../components/landing/PlansSection';
@@ -409,27 +410,17 @@ export const LandingPagePro: React.FC<LandingPageProProps> = ({
             <button
               type="button"
               onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-              className={`flex items-center gap-2 sm:gap-3 backdrop-blur-2xl border px-2.5 sm:px-4 py-1.5 sm:py-2.5 rounded-xl sm:rounded-2xl transition-all cursor-pointer text-left group active:scale-95 ${isScrolled
+              className={`flex items-center backdrop-blur-2xl border px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl sm:rounded-2xl transition-all cursor-pointer text-left group/logo active:scale-95 ${isScrolled
                   ? 'bg-white/95 dark:bg-[#0E131F]/90 border-slate-200/90 dark:border-white/15 shadow-xl shadow-slate-900/10 dark:shadow-black/60'
                   : 'bg-white/90 dark:bg-[#121722]/80 border-slate-200/80 dark:border-white/10 shadow-lg shadow-slate-200/50 dark:shadow-black/40'
                 } hover:border-amber-400/60 dark:hover:border-yellow-400/50 hover:shadow-yellow-400/15`}
               aria-label="Voltar ao topo da página"
             >
-              <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-md sm:rounded-lg bg-yellow-400 flex items-center justify-center text-slate-950 font-black shadow-[0_0_15px_rgba(250,204,21,0.4)] group-hover:scale-105 transition-transform shrink-0">
-                <Zap size={14} className="fill-slate-950 stroke-slate-950 sm:hidden" />
-                <Zap size={16} className="fill-slate-950 stroke-slate-950 hidden sm:block" />
-              </div>
-              <div className="flex flex-col leading-none">
-                <span className="text-xs sm:text-sm font-black tracking-tight text-slate-900 dark:text-white uppercase group-hover:text-amber-600 dark:group-hover:text-yellow-300 transition-colors">
-                  Task<span className="text-amber-500 dark:text-yellow-400">Account</span>
-                </span>
-                <div className="flex items-center gap-1 mt-0.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse inline-block" />
-                  <span className="text-[7px] sm:text-[8px] font-mono tracking-widest text-slate-500 dark:text-slate-400 uppercase">
-                    Core v2.6
-                  </span>
-                </div>
-              </div>
+              <ContadoorLogo
+                iconClassName="w-8 h-8 sm:w-9 sm:h-9"
+                textClassName="text-[18px] sm:text-[21px]"
+                showLiveDot
+              />
             </button>
           </Tooltip>
 
@@ -567,19 +558,11 @@ export const LandingPagePro: React.FC<LandingPageProProps> = ({
             >
               {/* Header do Menu Mobile */}
               <div className="flex items-center justify-between pb-3 mb-2 border-b border-slate-100 dark:border-white/10">
-                <div className="flex items-center gap-2">
-                  <div className="w-7 h-7 rounded-lg bg-yellow-400 flex items-center justify-center text-slate-950 font-black shadow-md shadow-yellow-400/30 shrink-0">
-                    <Zap size={14} className="fill-slate-950 stroke-slate-950" />
-                  </div>
-                  <div>
-                    <span className="text-xs font-black tracking-tight text-slate-900 dark:text-white uppercase block">
-                      Task<span className="text-amber-500 dark:text-yellow-400">Account</span>
-                    </span>
-                    <span className="text-[8px] font-mono tracking-widest text-slate-400 uppercase">
-                      Navegação Rápida
-                    </span>
-                  </div>
-                </div>
+                <ContadoorLogo
+                  iconClassName="w-8 h-8"
+                  textClassName="text-[18px]"
+                  subtitle="Navegação Rápida"
+                />
 
                 <div className="flex items-center gap-2">
                   {/* Theme Switcher no topo do menu mobile */}
@@ -1668,13 +1651,15 @@ export const LandingPagePro: React.FC<LandingPageProProps> = ({
               <button
                 type="button"
                 onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-                className="flex items-center gap-2.5 cursor-pointer group text-left"
+                className="flex items-center cursor-pointer group/logo text-left"
                 aria-label="Voltar ao topo da página"
               >
-                <div className="w-6 h-6 rounded bg-yellow-400 flex items-center justify-center text-slate-950 font-black group-hover:scale-105 transition-transform">
-                  <Zap size={13} className="fill-slate-950 stroke-slate-950" />
-                </div>
-                <span className="font-bold text-white tracking-tight uppercase group-hover:text-yellow-400 transition-colors">Task Account</span>
+                <ContadoorLogo
+                  iconClassName="w-8 h-8"
+                  textClassName="text-[18px]"
+                  showVersion={false}
+                  forceDark
+                />
               </button>
             </Tooltip>
             <span className="text-slate-600">|</span>

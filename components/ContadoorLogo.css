@@ -1,0 +1,364 @@
+/* Identidade animada Contadôôr — Radar Crono (Pontilhado + arco) + Morph contadôôr -> contador */
+.ct-logo-root {
+  --ct-ink: #0f172a;
+  --ct-acc: #f59e0b;
+}
+
+.dark .ct-logo-root,
+.ct-logo-root.ct-logo-dark {
+  --ct-ink: #ffffff;
+  --ct-acc: #facc15;
+}
+
+.ct-logo-svg * {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+/* ---------- ÍCONE: Radar Crono (Pontilhado + arco) ---------- */
+.ct-ic .ct-tick {
+  stroke: var(--ct-ink);
+  stroke-width: 3.8;
+  stroke-linecap: round;
+}
+.ct-ic .ct-tick-major {
+  stroke-width: 4.8;
+}
+.ct-ic .ct-arc {
+  fill: none;
+  stroke: var(--ct-ink);
+  stroke-width: 5.4;
+  stroke-linecap: round;
+  --ct-len: 56;
+  stroke-dasharray: 56;
+}
+.ct-ic .ct-dash {
+  fill: none;
+  stroke: var(--ct-ink);
+  stroke-width: 1.8;
+  stroke-dasharray: 2.4 4.2;
+  opacity: 0.3;
+}
+.ct-ic .ct-sweep {
+  transform-box: view-box;
+  transform-origin: 50px 50px;
+}
+.ct-ic .ct-ping {
+  fill: var(--ct-acc);
+}
+.ct-ic .ct-ping-ring {
+  fill: none;
+  stroke: var(--ct-acc);
+  stroke-width: 1.7;
+  opacity: 0;
+}
+.ct-ic .ct-blip {
+  fill: var(--ct-acc);
+  opacity: 0.22;
+}
+.ct-ic .ct-chk-halo {
+  fill: var(--ct-acc);
+  opacity: 0.11;
+}
+.ct-ic .ct-chk-a {
+  fill: none;
+  stroke: var(--ct-ink);
+  stroke-width: 6.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  --ct-len: 16;
+  stroke-dasharray: 16;
+}
+.ct-ic .ct-chk-b {
+  fill: none;
+  stroke: var(--ct-acc);
+  stroke-width: 6.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  --ct-len: 32;
+  stroke-dasharray: 32;
+}
+
+.ct-play .ct-ic .ct-tick {
+  animation: ct-pop 0.26s both;
+  animation-delay: calc(0.06s + var(--ct-i) * 0.038s);
+}
+.ct-play .ct-ic .ct-arc {
+  animation: ct-draw 0.55s 0.55s cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+.ct-play .ct-ic .ct-sweep {
+  animation:
+    ct-sweep-intro 1.45s 0.55s cubic-bezier(0.45, 0, 0.2, 1) both,
+    ct-sweep-loop 6s 2s linear infinite;
+}
+.ct-play .ct-ic .ct-ping {
+  animation: ct-pop 0.35s 0.95s cubic-bezier(0.3, 1.6, 0.5, 1) both;
+}
+.ct-play .ct-ic .ct-ping-ring {
+  animation: ct-ping 2.2s 1.35s infinite;
+}
+.ct-play .ct-ic .ct-chk-halo {
+  animation: ct-pop 0.4s 0.82s cubic-bezier(0.3, 1.5, 0.5, 1) both;
+}
+.ct-play .ct-ic .ct-chk-a {
+  animation: ct-draw 0.24s 0.88s ease-out both;
+}
+.ct-play .ct-ic .ct-chk-b {
+  animation: ct-draw 0.36s 1.08s cubic-bezier(0.25, 0.9, 0.3, 1) both;
+}
+.ct-play .ct-ic .ct-chk-wrap {
+  animation: ct-absorb-left 0.4s 1.42s ease-out both;
+}
+.ct-play .ct-ic .ct-blip {
+  animation: ct-blip 6s infinite;
+  animation-delay: calc(2s + var(--ct-t));
+}
+
+/* ---------- WORDMARK: contadôôr -> contador ---------- */
+.ct-wm {
+  color: var(--ct-ink);
+  line-height: 1;
+  position: relative;
+  display: inline-block;
+  white-space: nowrap;
+  letter-spacing: -0.035em;
+}
+.ct-wm .ct-ch,
+.ct-wm .ct-r {
+  display: inline-block;
+}
+.ct-wm .ct-r {
+  color: var(--ct-acc);
+}
+
+.ct-oo-wrap {
+  display: inline-block;
+  width: 1.2em;
+  height: 1em;
+  vertical-align: baseline;
+  overflow: visible;
+  position: relative;
+}
+.ct-oo-wrap > .ct-oo {
+  display: block;
+  height: 1em;
+  width: 1.2em;
+  overflow: visible;
+  pointer-events: none;
+}
+.ct-oo .ct-ring {
+  fill: none;
+  stroke: var(--ct-acc);
+  stroke-width: 13;
+  stroke-dasharray: 130 0;
+}
+.ct-oo .ct-brow polyline {
+  fill: none;
+  stroke: var(--ct-acc);
+  stroke-width: 10;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ct-play .ct-wm .ct-ch,
+.ct-play .ct-wm .ct-r {
+  animation: ct-rise 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: calc(0.3s + var(--ct-i) * 0.055s);
+}
+.ct-play .ct-wm .ct-ring {
+  animation: ct-dash-resolve 1.5s 0.75s ease-in-out both;
+}
+.ct-play .ct-wm .ct-brow {
+  animation:
+    ct-brow-in 0.45s cubic-bezier(0.3, 1.5, 0.5, 1) both,
+    ct-brow-out 0.55s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  animation-delay:
+    calc(1.35s + var(--ct-d) * 0.08s),
+    calc(3.35s + var(--ct-d) * 0.06s);
+}
+.ct-play .ct-wm .ct-oo-wrap {
+  animation: ct-collapse-wrap 0.85s 3.55s cubic-bezier(0.65, 0, 0.25, 1) forwards;
+}
+.ct-play .ct-wm .ct-eye-right {
+  animation: ct-merge-right 0.85s 3.55s cubic-bezier(0.65, 0, 0.25, 1) forwards;
+}
+.ct-play .ct-wm .ct-eye-left {
+  animation: ct-absorb-left 0.45s 4.05s ease-out both;
+}
+
+.ct-wm::after {
+  content: '';
+  position: absolute;
+  top: -0.08em;
+  bottom: -0.08em;
+  width: 0.07em;
+  border-radius: 999px;
+  background: linear-gradient(transparent, var(--ct-acc), transparent);
+  left: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.ct-play .ct-wm::after {
+  animation: ct-scan 1.25s 1.85s ease-in-out both;
+}
+
+/* ---------- KEYFRAMES ---------- */
+@keyframes ct-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+}
+@keyframes ct-draw {
+  from {
+    stroke-dashoffset: var(--ct-len);
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes ct-sweep-intro {
+  0% {
+    transform: rotate(0deg);
+    opacity: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  100% {
+    transform: rotate(360deg);
+    opacity: 1;
+  }
+}
+@keyframes ct-sweep-loop {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes ct-ping {
+  0% {
+    transform: scale(1);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(2.8);
+    opacity: 0;
+  }
+}
+@keyframes ct-blip {
+  0% {
+    opacity: 1;
+    transform: scale(1.7);
+  }
+  12% {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+  60%,
+  100% {
+    opacity: 0.22;
+    transform: scale(1);
+  }
+}
+@keyframes ct-rise {
+  from {
+    opacity: 0;
+    transform: translateY(0.4em);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes ct-dash-resolve {
+  0% {
+    opacity: 0;
+    stroke-dasharray: 9 7;
+    stroke-dashoffset: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  75% {
+    stroke-dasharray: 9 7;
+    stroke-dashoffset: -64;
+  }
+  100% {
+    stroke-dasharray: 130 0;
+    stroke-dashoffset: -64;
+  }
+}
+@keyframes ct-brow-in {
+  from {
+    opacity: 0;
+    transform: translateY(-16px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes ct-brow-out {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-14px) scale(0.65);
+  }
+}
+@keyframes ct-collapse-wrap {
+  0% {
+    width: 1.2em;
+  }
+  100% {
+    width: 0.6em;
+  }
+}
+@keyframes ct-merge-right {
+  0% {
+    transform: translateX(0) scale(1);
+    opacity: 1;
+  }
+  72% {
+    transform: translateX(-58px) scale(0.96);
+    opacity: 0.85;
+  }
+  100% {
+    transform: translateX(-58px) scale(0.85);
+    opacity: 0;
+  }
+}
+@keyframes ct-absorb-left {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.07);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+@keyframes ct-scan {
+  0% {
+    left: 0;
+    opacity: 0;
+  }
+  10%,
+  90% {
+    opacity: 1;
+  }
+  100% {
+    left: 100%;
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ct-logo-root *,
+  .ct-logo-root *::after {
+    animation: none !important;
+  }
+}
